@@ -55,6 +55,21 @@ function scholarKey(v) {
   if (s.includes('college') || s === 'col') return 'college';
   return null;
 }
+/* Joined PYM Since: calendar date (YYYY-MM-DD) or empty -> "None" */
+function joinedLabel(d) {
+  if (!d || !/^\d{4}-\d{2}-\d{2}/.test(String(d))) return '<span style="color:var(--text-light)">None</span>';
+  const x = new Date(String(d).slice(0, 10) + 'T00:00:00');
+  return isNaN(x) ? '<span style="color:var(--text-light)">None</span>' : escapeHtml(x.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }));
+}
+function parseJoined(v) { // accepts 2024-06-15, 6/15/2024, 15 Jun 2024, Excel serial numbers
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  if (/^\d{5}$/.test(t)) return new Date(Date.UTC(1899, 11, 30) + (+t) * 864e5).toISOString().slice(0, 10);
+  if (!/\d/.test(t) || !/[\/\-.,\s]/.test(t)) return '';
+  const d = new Date(t);
+  return isNaN(d) ? '' : d.toLocaleDateString('en-CA');
+}
 function scholarLabel(k) { return SCHOLAR_LABELS[k] || SCHOLAR_LABELS.none; }
 function scholarBadge(k) { k = SCHOLAR_LABELS[k] ? k : 'none'; return `<span class="sch-pill sch-${k}">${SCHOLAR_LABELS[k]}</span>`; }
 (function () {
@@ -462,13 +477,13 @@ function initInsertPage() {
       const cols = line.split(/\t/).map(c => c.trim());
       const full_name = cols[0] || '';
       const defSel = document.getElementById('insertScholarDefault');
-      let validStatus = 'active', scholar = null;
+      let validStatus = 'active', scholar = null, joined = '';
       cols.slice(1).forEach(c => {
         const low = c.toLowerCase();
         if (low === 'active' || low === 'inactive') validStatus = low;
-        else { const k = scholarKey(c); if (k) scholar = k; }
+        else { const k = scholarKey(c); if (k) scholar = k; else { const j = parseJoined(c); if (j) joined = j; } }
       });
-      if (full_name) parsedRows.push({ full_name, status: validStatus, scholar_type: scholar || (defSel ? defSel.value : 'none') });
+      if (full_name) parsedRows.push({ full_name, status: validStatus, scholar_type: scholar || (defSel ? defSel.value : 'none'), joined_pym_since: joined });
     });
 
     if (parsedRows.length === 0) { showMsg('No valid rows found. Make sure Column 1 = Full Name.', true); return; }
@@ -479,6 +494,7 @@ function initInsertPage() {
         <td><strong>${escapeHtml(r.full_name)}</strong></td>
         <td><span class="status-pill ${r.status}">${r.status}</span></td>
         <td>${scholarBadge(r.scholar_type)}</td>
+        <td>${joinedLabel(r.joined_pym_since)}</td>
         <td style="color:var(--text-light);font-size:11px;">— None —</td>
       </tr>
     `).join('');
@@ -502,7 +518,7 @@ function initInsertPage() {
 
     let successCount = 0, failCount = 0;
     for (const r of parsedRows) {
-      const res = await apiCall('save_youth', { id: '', full_name: r.full_name, slot_id: '', status: r.status, scholar_type: r.scholar_type });
+      const res = await apiCall('save_youth', { id: '', full_name: r.full_name, slot_id: '', status: r.status, scholar_type: r.scholar_type, joined_pym_since: r.joined_pym_since || '' });
       if (res.success) successCount++; else failCount++;
     }
 

@@ -430,7 +430,7 @@ function initYouthPage() {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    let data = { id: form.id.value, full_name: form.full_name.value.trim(), slot_id: '', status: form.status.value, scholar_type: form.elements['scholar_type'].value };
+    let data = { id: form.id.value, full_name: form.full_name.value.trim(), slot_id: '', status: form.status.value, scholar_type: form.elements['scholar_type'].value, joined_pym_since: form.elements['joined_pym_since'].value };
     if (form.id.value && form.dataset.member) {
       // keep the existing slot/contact data when editing
       data = Object.assign(JSON.parse(form.dataset.member), data, { slot_id: JSON.parse(form.dataset.member).slot_id || '' });
@@ -482,14 +482,15 @@ async function loadYouth() {
   loadCOY();
   const res = await apiCall('get_youth');
   const tbody = document.getElementById('youthTableBody');
-  if (!res.success) { tbody.innerHTML = `<tr><td colspan="5" class="empty-msg">${escapeHtml(res.message)}</td></tr>`; return; }
-  if (res.data.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No youth members yet.</td></tr>'; return; }
+  if (!res.success) { tbody.innerHTML = `<tr><td colspan="6" class="empty-msg">${escapeHtml(res.message)}</td></tr>`; return; }
+  if (res.data.length === 0) { tbody.innerHTML = '<tr><td colspan="6" class="empty-msg">No youth members yet.</td></tr>'; return; }
 
   const sec = isSecretariatUser();
   tbody.innerHTML = res.data.map(m => `
     <tr data-scholar="${escapeHtml(m.scholar_type || 'none')}" data-slot="${escapeHtml(realSlotName(m.slot_name))}">
       <td>${escapeHtml(m.full_name)}</td>
       <td>${m.slot_name ? `<span class="slot-dot" style="display:inline-block;background:${escapeHtml(m.slot_color)}"></span> ${escapeHtml(m.slot_name)}` : '<span style="color:var(--text-light)">— None —</span>'}</td>
+      <td>${joinedLabel(m.joined_pym_since)}</td>
       <td>${scholarBadge(m.scholar_type)}</td>
       <td><span class="status-pill ${m.status}">${m.status}</span></td>
       <td>${sec
@@ -521,6 +522,7 @@ function editYouth(id, list) {
   form.full_name.value = m.full_name;
   form.status.value = m.status;
   form.elements['scholar_type'].value = m.scholar_type || 'none';
+  form.elements['joined_pym_since'].value = m.joined_pym_since ? String(m.joined_pym_since).slice(0, 10) : '';
   form.dataset.member = JSON.stringify(m);
   form.classList.remove('hidden');
   form.scrollIntoView({ behavior: 'smooth' });
@@ -561,5 +563,5 @@ function applyYouthFilter() {
     r.style.display = ok ? '' : 'none';
     if (ok) shown++;
   });
-  if (rows.length && !shown) tbody.insertAdjacentHTML('beforeend', '<tr class="no-match-row"><td colspan="5" class="empty-msg">No matching members.</td></tr>');
+  if (rows.length && !shown) tbody.insertAdjacentHTML('beforeend', '<tr class="no-match-row"><td colspan="6" class="empty-msg">No matching members.</td></tr>');
 }

@@ -321,6 +321,10 @@ switch ($action) {
         $status    = $input['status'] ?? 'active';
         $scholar   = $input['scholar_type'] ?? null;
         if (!in_array($scholar, ['none', 'shs', 'college'], true)) $scholar = null;
+        // Joined PYM since: a calendar date, or NULL when the member hasn't joined yet (shown as "None")
+        $joined = trim((string)($input['joined_pym_since'] ?? ''));
+        if ($joined !== '' && !(preg_match('/^\d{4}-\d{2}-\d{2}$/', $joined) && strtotime($joined) !== false)) $joined = '';
+        $joined = ($joined === '') ? null : $joined;
 
         if ($full_name === '') respond(false, 'Full name is required.');
         if ($birthdate === '') $birthdate = null;
@@ -346,6 +350,7 @@ switch ($action) {
             $stmt = $pdo->prepare("UPDATE youth_members SET full_name=?, contact=?, address=?, birthdate=?, slot_id=?, status=? WHERE id=?");
             $stmt->execute([$full_name, $contact, $address, $birthdate, $slot_id, $status, $id]);
             if ($scholar !== null && $leaderSlotId === null) $pdo->prepare("UPDATE youth_members SET scholar_type=? WHERE id=?")->execute([$scholar, $id]);
+            if ($leaderSlotId === null) $pdo->prepare("UPDATE youth_members SET joined_pym_since=? WHERE id=?")->execute([$joined, $id]);
             pymSlotChange($pdo, (int)$id, $oldSlot, $slot_id);
             respond(true, 'Member updated successfully.');
         } else {
@@ -354,8 +359,8 @@ switch ($action) {
                 $d->execute([$full_name]);
                 if ($d->fetch()) respond(false, 'duplicate');
             }
-            $stmt = $pdo->prepare("INSERT INTO youth_members (id, full_name, contact, address, birthdate, slot_id, status, scholar_type) VALUES (?,?,?,?,?,?,?,?)");
-            $stmt->execute([nextId($pdo, 'youth_members'), $full_name, $contact, $address, $birthdate, $slot_id, $status, $scholar ?? 'none']);
+            $stmt = $pdo->prepare("INSERT INTO youth_members (id, full_name, contact, address, birthdate, slot_id, status, scholar_type, joined_pym_since) VALUES (?,?,?,?,?,?,?,?,?)");
+            $stmt->execute([nextId($pdo, 'youth_members'), $full_name, $contact, $address, $birthdate, $slot_id, $status, $scholar ?? 'none', $joined]);
             respond(true, 'Member added successfully.');
         }
     }

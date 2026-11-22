@@ -142,8 +142,18 @@ function ensureScholarSchema($pdo) {
         $_SESSION['scholar_ok'] = 1;
     } catch (Throwable $e) { error_log('scholar schema: ' . $e->getMessage()); }
 }
+/** Adds youth_members.joined_pym_since (DATE, NULL = not yet joined / shows "None"). */
+function ensureJoinedSchema($pdo) {
+    if (!empty($_SESSION['joined_ok'])) return;
+    try {
+        if (!$pdo->query("SHOW COLUMNS FROM `youth_members` LIKE 'joined_pym_since'")->fetch())
+            $pdo->exec("ALTER TABLE `youth_members` ADD COLUMN `joined_pym_since` DATE NULL DEFAULT NULL");
+        $_SESSION['joined_ok'] = 1;
+    } catch (Throwable $e) { error_log('joined schema: ' . $e->getMessage()); }
+}
 function ensureExtraSchema($pdo) {
     ensureScholarSchema($pdo);
+    ensureJoinedSchema($pdo);
     if (!empty($_SESSION['extra_schema_ok'])) return;
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `attendance_submissions` (

@@ -261,6 +261,10 @@ if (!isset($_SESSION['user_id'])) {
               <option value="college">College Scholar</option>
             </select>
           </div>
+          <div class="form-field">
+            <label>Joined PYM Since <small>(leave empty if not yet joined)</small></label>
+            <input type="date" name="joined_pym_since"/>
+          </div>
         </div>
         <p style="font-size:11px;color:var(--text-light);margin:-6px 0 10px;">Group/Slot will default to <strong>None</strong> and can be assigned later via Admin Panel.</p>
         <div class="form-actions">
@@ -270,8 +274,8 @@ if (!isset($_SESSION['user_id'])) {
       </form>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Name</th><th>Group/Slot</th><th>Scholar</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody id="youthTableBody"><tr><td colspan="5" class="empty-msg">Loading...</td></tr></tbody>
+          <thead><tr><th>Name</th><th>Group/Slot</th><th>Joined PYM Since</th><th>Scholar</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="youthTableBody"><tr><td colspan="6" class="empty-msg">Loading...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -809,7 +813,7 @@ if (!isset($_SESSION['user_id'])) {
       <div class="card-header">
         <div>
           <h3><i class="fas fa-file-import" style="color:var(--gold);margin-right:8px;"></i>Insert Members from Excel</h3>
-          <p class="card-sub">Paste copied cells from Excel — Column 1: Full Name &nbsp;|&nbsp; Status (active/inactive) and Scholar Category are optional</p>
+          <p class="card-sub">Paste copied cells from Excel — Column 1: Full Name &nbsp;|&nbsp; Status (active/inactive), Scholar Category and Joined PYM Since are optional</p>
         </div>
       </div>
 
@@ -817,7 +821,7 @@ if (!isset($_SESSION['user_id'])) {
 
       <div class="insert-step">
         <div class="insert-step-label"><span class="insert-step-num">1</span> Paste your Excel data below</div>
-        <p class="insert-hint">Copy cells from Excel (columns: <strong>Full Name</strong>, then optionally <strong>Status</strong> and <strong>Scholar Category</strong> — Non Scholar, Senior High School Scholar or College Scholar) and paste. No headers needed. Group/Slot will be set to <em>None</em> by default.</p>
+        <p class="insert-hint">Copy cells from Excel (columns: <strong>Full Name</strong>, then optionally <strong>Status</strong>, <strong>Scholar Category</strong> — Non Scholar, Senior High School Scholar or College Scholar — and <strong>Joined PYM Since</strong> date, e.g. 2024-06-15) and paste. No headers needed. Group/Slot will be set to <em>None</em> by default.</p>
         <div class="form-field" style="max-width:340px;margin-bottom:14px">
           <label>Default scholar category <small>(used for rows without one)</small></label>
           <select id="insertScholarDefault">
@@ -829,15 +833,15 @@ if (!isset($_SESSION['user_id'])) {
         <div class="insert-example">
           <span class="insert-example-label">Example:</span>
           <table class="insert-example-table">
-            <tr><td>Juan Dela Cruz</td><td>active</td><td>Senior High School Scholar</td></tr>
-            <tr><td>Maria Santos</td><td>active</td><td>College Scholar</td></tr>
-            <tr><td>Pedro Reyes</td><td>inactive</td><td>Non Scholar</td></tr>
+            <tr><td>Juan Dela Cruz</td><td>active</td><td>Senior High School Scholar</td><td>2023-06-15</td></tr>
+            <tr><td>Maria Santos</td><td>active</td><td>College Scholar</td><td>2024-01-20</td></tr>
+            <tr><td>Pedro Reyes</td><td>inactive</td><td>Non Scholar</td><td></td></tr>
           </table>
         </div>
         <textarea id="insertExcelText" class="insert-textarea" placeholder="Paste your Excel data here...
 Example:
-Juan Dela Cruz&#9;active&#9;Senior High School Scholar
-Maria Santos&#9;active&#9;College Scholar
+Juan Dela Cruz&#9;active&#9;Senior High School Scholar&#9;2023-06-15
+Maria Santos&#9;active&#9;College Scholar&#9;2024-01-20
 Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
         <div class="form-actions" style="margin-top:12px;">
           <button class="auth-btn small" id="insertPreviewBtn"><i class="fas fa-eye"></i> Preview Data</button>
@@ -850,7 +854,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
         <div class="insert-count-badge" id="insertCountBadge">0 members ready</div>
         <div class="table-wrap" style="margin-top:12px;">
           <table class="data-table">
-            <thead><tr><th>#</th><th>Full Name</th><th>Status</th><th>Scholar</th><th>Group/Slot</th></tr></thead>
+            <thead><tr><th>#</th><th>Full Name</th><th>Status</th><th>Scholar</th><th>Joined PYM Since</th><th>Group/Slot</th></tr></thead>
             <tbody id="insertPreviewBody"></tbody>
           </table>
         </div>

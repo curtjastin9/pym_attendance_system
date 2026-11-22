@@ -191,7 +191,7 @@
       e.preventDefault(); e.stopImmediatePropagation();
       let data = {
         id: form.id.value, full_name: form.full_name.value.trim(), status: form.status.value,
-        scholar_type: form.elements['scholar_type'].value, slot_id: sel.value
+        scholar_type: form.elements['scholar_type'].value, joined_pym_since: form.elements['joined_pym_since'].value, slot_id: sel.value
       };
       if (form.id.value && form.dataset.member) data = Object.assign(JSON.parse(form.dataset.member), data);
       const res = await apiCall('save_youth', data);
