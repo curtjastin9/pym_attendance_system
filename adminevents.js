@@ -193,7 +193,7 @@
 
   async function bulkApi(ids) {
     try {
-      const r = await fetch('api_bulkdelete.php?action=bulk_delete_events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      const r = await fetch('api_bulk.php?action=bulk_delete_events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
       return await r.json();
     } catch (e) { return { success: false, message: 'Network error. Please check your connection.' }; }
   }
@@ -446,7 +446,7 @@
 
   async function loadLocked() {
     try {
-      const r = await fetch('api_bulkyouth.php?action=locked_ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const r = await fetch('api_bulk.php?action=locked_ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const j = await r.json();
       LOCKED = new Set(j.success && Array.isArray(j.data) ? j.data.map(String) : []);
     } catch (e) { LOCKED = new Set(); }
@@ -505,7 +505,7 @@
 
   async function bulkApi(ids) {
     try {
-      const r = await fetch('api_bulkyouth.php?action=bulk_delete_youth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      const r = await fetch('api_bulk.php?action=bulk_delete_youth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
       return await r.json();
     } catch (e) { return { success: false, message: 'Network error. Please check your connection.' }; }
   }

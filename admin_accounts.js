@@ -241,7 +241,7 @@
 
   async function deleteApi(ids) {
     try {
-      const r = await fetch('api_bulkusers.php?action=bulk_delete_users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      const r = await fetch('api_bulk.php?action=bulk_delete_users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
       return await r.json();
     } catch (e) { return { success: false, message: 'Network error. Please check your connection.' }; }
   }

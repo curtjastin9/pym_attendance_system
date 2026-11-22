@@ -1,0 +1,16 @@
+<?php
+/* One serverless function for all bulk actions (Vercel Hobby plan allows max 12 functions).
+   Forwards to the existing bulk files, so their code is unchanged. */
+$__a = $_GET['action'] ?? '';
+$__map = [
+    'bulk_delete_events' => 'api_bulkdelete.php',
+    'locked_ids'         => 'api_bulkyouth.php',
+    'bulk_delete_youth'  => 'api_bulkyouth.php',
+    'bulk_delete_users'  => 'api_bulkusers.php',
+];
+if (!isset($__map[$__a])) {
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Unknown action.', 'data' => null]);
+    exit;
+}
+require __DIR__ . '/' . $__map[$__a];
