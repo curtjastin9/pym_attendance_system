@@ -1,11 +1,21 @@
 /* ============================================================
-   PYM — Responsive layer v1 (laptop · tablet · phone)
+   PYM — Responsive layer v2 (laptop · tablet · phone)
    Loaded automatically by mobile.js (last in the cascade).
-   Phones (<=768px) keep using mobile.css; this file adds:
-   - a proper tablet mode (769–1023px): drawer menu + bottom bar
-   - better laptop / wide / short-screen layouts
-   - touch comfort (bigger tap targets, no stuck hover, no iOS zoom)
    ============================================================ */
+
+/* ---------- CALENDAR OVERFLOW FIX (all devices) ----------
+   Long event names (e.g. "SET A - MADALING ARAW") were stretching the
+   grid columns, pushing Saturday off the card. minmax(0,1fr) lets every
+   column shrink, and long titles are cut with an ellipsis. */
+.main-content, .page { min-width: 0; }
+.cal-card { min-width: 0; max-width: 100%; overflow: hidden; }
+.cal-grid, .cal-grid-header { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-cell { min-width: 0; overflow: hidden; }
+.cal-events { min-width: 0; }
+.cal-event-dot { min-width: 0; overflow: hidden; }
+.cal-cat-dot .cal-cat-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-ev-time, .cal-ev-pct { flex: none; }
+.cal-mark-btn { min-width: 0; overflow: hidden; white-space: nowrap; }
 
 /* ---------- All devices ---------- */
 .admin-tabs-wrap { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
