@@ -1,5 +1,5 @@
 /* PYM Admin Events + Events page enhancements. Load after app.js (loaded last in index.php). */
-/* ---------- Events: year bar + status filter ---------- */
+/* ---------- Events: year bar + status filter + real-time search + nearest-first order ---------- */
 (function () {
   const st = document.createElement('style');
   st.textContent = `.ev-bar{display:flex;flex-direction:column;gap:10px;margin:0 0 14px}
@@ -8,17 +8,30 @@
   .ev-btn{border:1.5px solid #CBD5E1;background:#fff;border-radius:99px;padding:6px 16px;font-size:12.5px;font-weight:800;cursor:pointer;color:#475569}
   .ev-btn small{opacity:.7;margin-left:5px;font-weight:700}
   .ev-btn.on{background:#1D4ED8;border-color:#1D4ED8;color:#fff}
-  .ev-btn.s-done.on{background:#059669;border-color:#059669}
+  .ev-btn.s-done.on{background:#64748B;border-color:#64748B}
   .ev-btn.s-now.on{background:#D97706;border-color:#D97706}
   .ev-btn.s-up.on{background:#7C3AED;border-color:#7C3AED}
+  .ev-yrs{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .ev-yin,.ev-q{border:1.5px solid #CBD5E1;background:#fff;border-radius:99px;padding:7px 14px;font-size:12.5px;font-weight:700;color:#0F172A;outline:none}
+  .ev-yin{width:132px}
+  .ev-q{flex:1;min-width:200px;max-width:420px;border-radius:10px;font-weight:600}
+  .ev-yin:focus,.ev-q:focus{border-color:#3B82F6;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
   .ev-st{display:inline-block;font-size:10.5px;font-weight:800;border-radius:99px;padding:2px 8px;margin-top:3px}
-  .ev-st-done{background:#D1FAE5;color:#047857}.ev-st-now{background:#FEF3C7;color:#B45309}.ev-st-up{background:#EDE9FE;color:#6D28D9}
-  tr.ev-done td{background:#F0FDF4}tr.ev-done td:first-child{box-shadow:inset 5px 0 0 #10B981}
+  .ev-st-done{background:#E2E8F0;color:#64748B}.ev-st-now{background:#FEF3C7;color:#B45309}.ev-st-up{background:#EDE9FE;color:#6D28D9}
+  tr.ev-done td{background:#F1F5F9!important;color:#94A3B8!important}
+  tr.ev-done td:first-child{box-shadow:inset 5px 0 0 #CBD5E1}
+  tr.ev-done .event-tag,tr.ev-done .cat-badge{background:#E2E8F0!important;color:#94A3B8!important}
   tr.ev-now td{background:#FFFBEB}tr.ev-now td:first-child{box-shadow:inset 5px 0 0 #F59E0B}
   tr.ev-up td{background:#F5F3FF}tr.ev-up td:first-child{box-shadow:inset 5px 0 0 #7C3AED}`;
   document.head.appendChild(st);
-  const STATE = {}, DAY = 864e5, YEARS = ['2026', '2027', '2028', '2029', '2030'];
+
+  const DAY = 864e5, IDS = ['eventsTableBody', 'adminEventsTableBody'];
   const LBL = { all: 'All', done: 'Done', now: 'Ongoing (today)', up: 'Upcoming' };
+  const RANK = { now: 0, up: 1, done: 2 };
+  const STATE = {};
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
   function info(d) {
     const t = new Date(); t.setHours(0, 0, 0, 0);
     const n = Math.round((new Date(d + 'T00:00:00') - t) / DAY);
@@ -26,50 +39,137 @@
     if (n === 0) return { k: 'now', t: 'Ongoing today' };
     return { k: 'up', t: n === 1 ? 'Tomorrow' : n < 60 ? 'In ' + n + ' days' : 'In ' + Math.round(n / 30) + ' months' };
   }
+  const evId = r => { const b = r.querySelector('.edit-btn[data-id],.delete-btn[data-id]'); return b ? String(b.dataset.id) : null; };
+  const stateOf = id => STATE[id] || (STATE[id] = { y: 'all', k: 'all', q: '' });
+
+  function buildBar(tb, id) {
+    const bar = document.createElement('div');
+    bar.className = 'ev-bar';
+    bar.innerHTML =
+      '<div class="ev-row"><span class="ev-lbl">Year</span><div class="ev-yrs"></div>' +
+      '<input type="number" class="ev-yin" min="1900" max="2999" inputmode="numeric" placeholder="Type a year" aria-label="Type a year"/></div>' +
+      '<div class="ev-row"><span class="ev-lbl">Status</span><div class="ev-sts ev-yrs"></div></div>' +
+      '<div class="ev-row"><span class="ev-lbl">Search</span><input type="search" class="ev-q" placeholder="Search title, date, location, category..." autocomplete="off" aria-label="Search events"/></div>';
+    const w = tb.closest('.table-wrap') || tb.closest('table');
+    w.parentNode.insertBefore(bar, w);
+    tb._evBar = bar;
+    const S = stateOf(id);
+    const redraw = () => { if (tb._evRender) tb._evRender(); };
+
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('.ev-btn'); if (!b) return;
+      if (b.dataset.y !== undefined) { S.y = b.dataset.y; bar.querySelector('.ev-yin').value = (b.dataset.y === 'all') ? '' : b.dataset.y; }
+      if (b.dataset.k !== undefined) S.k = b.dataset.k;
+      redraw();
+    });
+    bar.querySelector('.ev-yin').addEventListener('input', e => {
+      const v = e.target.value.trim();
+      if (v === '') S.y = 'all';
+      else if (/^\d{4}$/.test(v)) S.y = v;
+      else return; // wait until 4 digits are typed
+      redraw();
+    });
+    bar.querySelector('.ev-q').addEventListener('input', e => {
+      setQuery(e.target.value, id);
+    });
+    bar.querySelector('.ev-q').addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.target.value = ''; setQuery('', id); }
+    });
+    return bar;
+  }
+
+  /* Sets the search text for the events tables (and keeps the top bar search in sync) */
+  function setQuery(q, fromId) {
+    IDS.forEach(id => {
+      stateOf(id).q = q;
+      const tb = document.getElementById(id);
+      if (!tb) return;
+      if (tb._evBar && id !== fromId) tb._evBar.querySelector('.ev-q').value = q;
+      if (tb._evRender) tb._evRender();
+    });
+    const top = document.querySelector('.search-wrap input');
+    if (top && top.value !== q) top.value = q;
+  }
+
   function paint(id) {
     const tb = document.getElementById(id);
     if (!tb) return;
+    const S = stateOf(id);
     const evs = (typeof ALL_EVENTS !== 'undefined' && Array.isArray(ALL_EVENTS)) ? ALL_EVENTS : [];
-    const rows = Array.from(tb.querySelectorAll('tr:not(.ev-empty)'));
-    const has = evs.length && rows.length === evs.length && !rows[0].querySelector('.empty-msg');
+    const byId = new Map(evs.map(e => [String(e.id), e]));
+    const rows = Array.from(tb.querySelectorAll('tr:not(.ev-empty)')).filter(r => !r.querySelector('.empty-msg'));
+    const bar = tb._evBar || buildBar(tb, id);
+
     const items = [];
-    if (has) rows.forEach((r, i) => {
-      const d = String(evs[i].event_date || '').substring(0, 10), s = info(d);
+    rows.forEach((r, i) => {
+      const e = byId.get(evId(r)) || (rows.length === evs.length ? evs[i] : null);
+      const d = e ? String(e.event_date || '').substring(0, 10) : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      const s = info(d);
       r.dataset.y = d.substring(0, 4); r.dataset.k = s.k;
       r.classList.remove('ev-done', 'ev-now', 'ev-up'); r.classList.add('ev-' + s.k);
-      const td = r.cells[1]; td.querySelectorAll('.ev-st').forEach(x => x.remove());
-      td.insertAdjacentHTML('beforeend', '<br><span class="ev-st ev-st-' + s.k + '">' + s.t + '</span>');
-      items.push({ y: d.substring(0, 4), k: s.k });
+      const td = r.cells[1];
+      if (td) { td.querySelectorAll('.ev-st,.ev-br').forEach(x => x.remove()); td.insertAdjacentHTML('beforeend', '<br class="ev-br"><span class="ev-st ev-st-' + s.k + '">' + s.t + '</span>'); }
+      const hay = norm(r.textContent + ' ' + d + ' ' + (e.title || '') + ' ' + (e.location || '') + ' ' + (e.category_name || '') + ' ' + (e.type || ''));
+      items.push({ r, d, k: s.k, y: d.substring(0, 4), t: String(e.event_time || ''), hay });
     });
-    const ys = Array.from(new Set(YEARS.concat(items.map(x => x.y)))).sort();
-    const S = STATE[id] || (STATE[id] = { y: String(new Date().getFullYear()), k: 'all' });
-    let bar = tb._evBar;
-    if (!bar) {
-      bar = document.createElement('div'); bar.className = 'ev-bar'; tb._evBar = bar;
-      const w = tb.closest('.table-wrap') || tb.closest('table');
-      w.parentNode.insertBefore(bar, w);
-      bar.addEventListener('click', e => {
-        const b = e.target.closest('.ev-btn'); if (!b) return;
-        if (b.dataset.y) S.y = b.dataset.y; if (b.dataset.k) S.k = b.dataset.k;
-        render();
-      });
-    }
+
+    // Order: ongoing today, then nearest upcoming first, then finished ones (most recent first)
+    const sorted = items.slice().sort((a, b) =>
+      (RANK[a.k] - RANK[b.k]) ||
+      (a.k === 'done' ? b.d.localeCompare(a.d) || b.t.localeCompare(a.t) : a.d.localeCompare(b.d) || a.t.localeCompare(b.t)));
+    tb.querySelectorAll('.ev-empty').forEach(x => x.remove());
+    sorted.forEach(it => tb.appendChild(it.r));
+
     function render() {
-      const inY = items.filter(x => S.y === 'all' || x.y === S.y);
-      const cnt = k => inY.filter(x => k === 'all' || x.k === k).length;
+      const toks = norm(S.q).split(' ').filter(Boolean);
+      const okQ = it => toks.every(t => it.hay.includes(t));
+      const okY = it => S.y === 'all' || it.y === S.y;
+      const okK = it => S.k === 'all' || it.k === S.k;
       let shown = 0;
-      if (has) rows.forEach(r => { const ok = (S.y === 'all' || r.dataset.y === S.y) && (S.k === 'all' || r.dataset.k === S.k); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
+      items.forEach(it => { const ok = okQ(it) && okY(it) && okK(it); it.r.style.display = ok ? '' : 'none'; if (ok) shown++; });
       tb.querySelectorAll('.ev-empty').forEach(x => x.remove());
-      if (has && !shown) tb.insertAdjacentHTML('beforeend', '<tr class="ev-empty"><td colspan="6" class="empty-msg">No events for this filter.</td></tr>');
-      bar.innerHTML =
-        '<div class="ev-row"><span class="ev-lbl">Year</span>' + ['all'].concat(ys).map(y => '<button type="button" class="ev-btn' + (y === S.y ? ' on' : '') + '" data-y="' + y + '">' + (y === 'all' ? 'All' : y) +
-          '<small>' + items.filter(x => y === 'all' || x.y === y).length + '</small></button>').join('') + '</div>' +
-        '<div class="ev-row"><span class="ev-lbl">Status</span>' + ['all', 'done', 'now', 'up'].map(k => '<button type="button" class="ev-btn s-' + k + (k === S.k ? ' on' : '') + '" data-k="' + k + '">' + LBL[k] + '<small>' + cnt(k) + '</small></button>').join('') + '</div>';
+      if (items.length && !shown) tb.insertAdjacentHTML('beforeend', '<tr class="ev-empty"><td colspan="6" class="empty-msg">No events match your filter or search.</td></tr>');
+
+      const years = Array.from(new Set(items.map(x => x.y).concat(S.y !== 'all' ? [S.y] : []))).sort();
+      const base = items.filter(okQ);
+      const yc = y => base.filter(x => okK(x) && (y === 'all' || x.y === y)).length;
+      const kc = k => base.filter(x => okY(x) && (k === 'all' || x.k === k)).length;
+      bar.querySelector('.ev-yrs').innerHTML = ['all'].concat(years).map(y =>
+        '<button type="button" class="ev-btn' + (y === S.y ? ' on' : '') + '" data-y="' + esc(y) + '">' + (y === 'all' ? 'All' : esc(y)) + '<small>' + yc(y) + '</small></button>').join('');
+      bar.querySelector('.ev-sts').innerHTML = ['all', 'done', 'now', 'up'].map(k =>
+        '<button type="button" class="ev-btn s-' + k + (k === S.k ? ' on' : '') + '" data-k="' + k + '">' + LBL[k] + '<small>' + kc(k) + '</small></button>').join('');
+      const yin = bar.querySelector('.ev-yin');
+      if (document.activeElement !== yin) yin.value = (S.y === 'all') ? '' : S.y;
+      const qin = bar.querySelector('.ev-q');
+      if (document.activeElement !== qin && qin.value !== S.q) qin.value = S.q;
     }
+    tb._evRender = render;
     render();
   }
+
   const _le = loadEvents;
-  loadEvents = async function (a) { await _le(a); try { paint(a ? 'adminEventsTableBody' : 'eventsTableBody'); } catch (e) {} };
+  loadEvents = async function (a) { await _le(a); try { paint(a ? 'adminEventsTableBody' : 'eventsTableBody'); } catch (e) { console.error(e); } };
+
+  /* ---- Top bar search: filters events on the Events pages, and drives the page's own search elsewhere ---- */
+  (function wireTopSearch() {
+    const top = document.querySelector('.search-wrap input');
+    if (!top) return;
+    const pageSearch = page => Array.from(page.querySelectorAll('#youthSearch,#recSearch,.att-search input,#accSearch,#actSearch'))
+      .find(i => i.offsetParent !== null) || null;
+    top.addEventListener('input', () => {
+      const page = document.querySelector('.page.active');
+      const pid = page ? page.id : '';
+      if (pid === 'page-events' || pid === 'page-adminevents') { setQuery(top.value, null); return; }
+      const t = page && pageSearch(page);
+      if (t) { t.value = top.value; t.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    top.addEventListener('keydown', e => { if (e.key === 'Escape') { top.value = ''; top.dispatchEvent(new Event('input')); } });
+    document.querySelectorAll('.nav-item').forEach(n => n.addEventListener('click', () => {
+      if (top.value) { top.value = ''; top.dispatchEvent(new Event('input')); }
+      setQuery('', null);
+    }));
+  })();
 })();
 
 /* ---------- Events: live refresh (no manual reload) ---------- */
