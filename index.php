@@ -84,6 +84,9 @@ if (!isset($_SESSION['user_id'])) {
     <a href="#" class="nav-item secretariat-only" data-page="analytics">
       <i class="fas fa-chart-line"></i><span>Analytics</span>
     </a>
+    <a href="#" class="nav-item secretariat-only" data-page="reports">
+      <i class="fas fa-file-lines"></i><span>Reports</span>
+    </a>
     <a href="#" class="nav-item secretariat-only" data-page="users">
       <i class="fas fa-user-cog"></i><span>Users & Roles</span>
     </a>
@@ -393,6 +396,9 @@ if (!isset($_SESSION['user_id'])) {
 
   <!-- PAGE: ANALYTICS (secretariat only) -->
   <div class="page" id="page-analytics"></div>
+
+  <!-- PAGE: REPORTS (secretariat only) -->
+  <div class="page" id="page-reports"></div>
 
   <!-- PAGE: ATTENDANCE -->
   <div class="page" id="page-attendance">
@@ -979,6 +985,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="export.js?v=5"></script>
 <script src="records.js?v=7"></script>
 <script src="analytics.js?v=7"></script>
+<script src="reports.js?v=1"></script>
 <script src="excused.js"></script>
 <script src="mobile.js"></script>
 <script src="activity.js"></script>
