@@ -681,3 +681,231 @@
     });
   });
 })();
+
+
+/* PYM — Event Categories: minimize each category + search events/categories (Secretariat).
+   Load AFTER adminevents.js in index.php. */
+(function () {
+  'use strict';
+  const box = document.getElementById('categoriesList');
+  if (!box || typeof loadAdminCategories !== 'function') return;
+
+  const st = document.createElement('style');
+  st.textContent = `
+  .cm-bar{position:sticky;top:66px;z-index:20;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--surface);padding:8px 0 12px}
+  .cm-search{position:relative;flex:1;min-width:220px}
+  .cm-search>i{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--text-faint);font-size:13px}
+  .cm-search input{width:100%;min-height:44px;padding:10px 40px 10px 38px;border:1.5px solid var(--border);border-radius:10px;font-size:14px;outline:none;background:var(--surface);color:var(--text-primary)}
+  .cm-search input:focus{border-color:var(--sapphire-glow);box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+  .cm-search input::-webkit-search-cancel-button{display:none}
+  .cm-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:none;background:none;border-radius:50%;color:var(--text-soft)}
+  .cm-clear:hover{background:var(--bg)}
+  .cm-all{min-height:44px}
+  .cm-info{flex:1 1 100%;font-size:12px;font-weight:600;color:var(--text-soft)}
+  .cm-info:empty{display:none}
+  .cm-toggle{width:30px;height:30px;flex:none;border:1.5px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text-mid);font-size:12px;display:inline-grid;place-items:center}
+  .cm-toggle:hover{background:var(--ink);border-color:var(--ink);color:#fff}
+  .cm-toggle i{transition:transform .2s}
+  .cat-block.cm-min .cm-toggle i{transform:rotate(-90deg)}
+  .cat-block .cat-head h4{cursor:pointer;flex-wrap:wrap;min-width:0}
+  .cm-count{font-size:11px;font-weight:700;color:var(--text-soft);background:var(--bg);border:1px solid var(--border);border-radius:99px;padding:2px 9px}
+  .cat-block.cm-min>:not(.cat-head){display:none!important}
+  .cat-block.cm-min>.cat-head{margin-bottom:0}
+  .cm-hide{display:none!important}
+  @media (max-width:768px){.cm-bar{top:calc(58px + env(safe-area-inset-top))}.cm-all{width:100%;justify-content:center}.cm-toggle{width:40px;height:40px}}`;
+  document.head.appendChild(st);
+
+  /* Minimized categories are remembered, so reloads and the auto refresh keep them closed */
+  const KEY = 'pym_min_categories';
+  let MIN = new Set();
+  try { MIN = new Set(JSON.parse(localStorage.getItem(KEY) || '[]').map(String)); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...MIN])); } catch (e) {} };
+
+  let QUERY = '';
+  const SEARCH_MIN = new Set(); // categories closed by hand while a search is active
+
+  const bar = document.createElement('div');
+  bar.className = 'cm-bar';
+  bar.innerHTML =
+    '<div class="cm-search"><i class="fas fa-search"></i>' +
+    '<input type="search" id="catSearch" placeholder="Search category, event, date, location..." autocomplete="off" aria-label="Search categories and events"/>' +
+    '<button type="button" class="cm-clear cm-hide" aria-label="Clear search"><i class="fas fa-times"></i></button></div>' +
+    '<button type="button" class="cancel-btn cm-all"></button>' +
+    '<div class="cm-info" aria-live="polite"></div>';
+  const card = box.parentElement;
+  card.querySelector('.card-header').after(bar);
+
+  const input = bar.querySelector('input'), clearBtn = bar.querySelector('.cm-clear'),
+        allBtn = bar.querySelector('.cm-all'), info = bar.querySelector('.cm-info');
+  const noMatch = document.createElement('p');
+  noMatch.className = 'empty-msg cm-hide';
+  box.after(noMatch);
+
+  const norm = s => String(s == null ? '' : s).toLowerCase().replace(/\s+/g, ' ').trim();
+  const cats = () => (typeof ALL_CATEGORIES !== 'undefined' ? ALL_CATEGORIES : []);
+  const blocks = () => Array.from(box.querySelectorAll('.cat-block'));
+
+  /* Everything an event can be searched by */
+  function eventText(ev) {
+    const d = String(ev.event_date || '').substring(0, 10);
+    const dt = new Date(d + 'T00:00:00');
+    const long = isNaN(dt) ? '' : dt.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    return norm([ev.title, ev.location, d, formatDate(d), long,
+      ev.event_time ? formatTime(ev.event_time) : '',
+      (ev.servers || []).map(s => s.full_name).join(' ')].join(' '));
+  }
+  /* 1-2 digit words must match a whole number, so "dec 2" does not match every 2026 date */
+  function matches(text, words) {
+    return words.every(w => /^\d{1,2}$/.test(w)
+      ? new RegExp('(^|\\D)0?' + Number(w) + '(?!\\d)').test(text)
+      : text.includes(w));
+  }
+
+  const visibleBoxes = block => Array.from(block.querySelectorAll('.bk-cb')).filter(cb => !cb.closest('tr').classList.contains('cm-hide'));
+  function setBox(cb, on) {
+    if (cb.checked === on) return;
+    cb.checked = on;
+    cb.dispatchEvent(new Event('change', { bubbles: true })); // lets bulk delete update its selection
+  }
+  function syncSelectAll(block) {
+    const all = block.querySelector('.bk-all');
+    if (!all) return;
+    const vis = visibleBoxes(block), n = vis.filter(c => c.checked).length;
+    all.checked = vis.length > 0 && n === vis.length;
+    all.indeterminate = n > 0 && n < vis.length;
+  }
+
+  function apply() {
+    const words = norm(QUERY).split(' ').filter(Boolean);
+    const searching = words.length > 0;
+    let shownCats = 0, shownEvents = 0;
+
+    blocks().forEach(block => {
+      const id = block.dataset.cmId;
+      const cat = cats().find(c => String(c.id) === id);
+      if (!cat) return;
+      const name = norm(cat.name);
+      const nameHit = searching && matches(name, words);
+      const events = new Map((cat.events || []).map(e => [String(e.id), e]));
+      let hits = 0;
+
+      block.querySelectorAll('tbody tr').forEach(tr => {
+        const b = tr.querySelector('.cat-ev-edit');
+        const ev = b && events.get(String(b.dataset.id));
+        if (!ev) return;
+        const ok = !searching || nameHit || matches(name + ' ' + eventText(ev), words);
+        tr.classList.toggle('cm-hide', !ok);
+        if (ok) hits++;
+      });
+
+      const show = !searching || nameHit || hits > 0;
+      block.classList.toggle('cm-hide', !show);
+      if (show) { shownCats++; shownEvents += hits; }
+
+      const min = searching ? SEARCH_MIN.has(id) : MIN.has(id);
+      block.classList.toggle('cm-min', min);
+      const t = block.querySelector('.cm-toggle');
+      t.setAttribute('aria-expanded', String(!min));
+      t.title = min ? 'Expand category' : 'Minimize category';
+      t.setAttribute('aria-label', t.title + ': ' + cat.name);
+
+      // Safety: an event hidden by the search must never stay ticked for bulk delete
+      block.querySelectorAll('tr.cm-hide .bk-cb').forEach(cb => setBox(cb, false));
+      syncSelectAll(block);
+    });
+
+    const list = blocks().filter(b => !b.classList.contains('cm-hide'));
+    const allMin = list.length > 0 && list.every(b => b.classList.contains('cm-min'));
+    allBtn.innerHTML = allMin
+      ? '<i class="fas fa-angles-down"></i> Expand all'
+      : '<i class="fas fa-angles-up"></i> Minimize all';
+    allBtn.dataset.expand = allMin ? '1' : '';
+    allBtn.disabled = !list.length;
+    info.textContent = searching && shownCats ? shownCats + ' category(ies), ' + shownEvents + ' event(s) found' : '';
+    noMatch.textContent = 'No category or event matches "' + QUERY.trim() + '".';
+    noMatch.classList.toggle('cm-hide', !(searching && blocks().length && !shownCats));
+    clearBtn.classList.toggle('cm-hide', !QUERY);
+  }
+
+  function decorate() {
+    const list = cats();
+    // blocks are rendered in the same order as ALL_CATEGORIES
+    blocks().forEach((block, i) => {
+      const cat = list[i];
+      if (!cat) return;
+      block.dataset.cmId = String(cat.id);
+      const h = block.querySelector('.cat-head h4');
+      if (!h || h.querySelector('.cm-toggle')) return;
+      h.insertAdjacentHTML('afterbegin', '<button type="button" class="cm-toggle"><i class="fas fa-chevron-down"></i></button>');
+      if (Number(cat.is_system) !== 1) {
+        const n = (cat.events || []).length;
+        h.insertAdjacentHTML('beforeend', '<span class="cm-count">' + n + (n === 1 ? ' event' : ' events') + '</span>');
+      }
+    });
+    apply();
+  }
+
+  function setMin(id, min) {
+    const set = QUERY.trim() ? SEARCH_MIN : MIN;
+    if (min) set.add(id); else set.delete(id);
+    if (set === MIN) save();
+  }
+
+  function setQuery(q) {
+    QUERY = q;
+    SEARCH_MIN.clear();
+    if (input.value !== q) input.value = q;
+    apply();
+  }
+
+  box.addEventListener('click', e => {
+    const head = e.target.closest('.cat-head h4');
+    if (head) {
+      const block = head.closest('.cat-block');
+      setMin(block.dataset.cmId, !block.classList.contains('cm-min'));
+      apply();
+      return;
+    }
+    // Pressing bulk delete on a minimized category opens it
+    const bulk = e.target.closest('[data-bulk]');
+    if (bulk) setMin(bulk.closest('.cat-block').dataset.cmId, false);
+  }, true);
+
+  // "Select all" only ticks the events currently shown
+  card.addEventListener('change', e => {
+    if (!e.target.classList.contains('bk-all')) return;
+    e.stopPropagation();
+    const block = e.target.closest('.cat-block'), on = e.target.checked;
+    visibleBoxes(block).forEach(cb => setBox(cb, on));
+    syncSelectAll(block);
+  }, true);
+  card.addEventListener('change', e => {
+    if (e.target.classList.contains('bk-cb')) syncSelectAll(e.target.closest('.cat-block'));
+  });
+
+  allBtn.addEventListener('click', () => {
+    const min = !allBtn.dataset.expand;
+    blocks().filter(b => !b.classList.contains('cm-hide')).forEach(b => setMin(b.dataset.cmId, min));
+    apply();
+  });
+
+  input.addEventListener('input', () => setQuery(input.value));
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') setQuery('');
+    if (e.key === 'Enter') e.preventDefault();
+  });
+  clearBtn.addEventListener('click', () => { setQuery(''); input.focus(); });
+
+  // The top bar search also works while the Event Categories tab is open
+  const top = document.querySelector('.search-wrap input');
+  if (top) top.addEventListener('input', () => {
+    const page = document.getElementById('page-adminevents'), tab = document.getElementById('admin-categories');
+    if (page && tab && page.classList.contains('active') && tab.classList.contains('active')) setQuery(top.value);
+  });
+
+  const _load = loadAdminCategories;
+  loadAdminCategories = async function () {
+    await _load.apply(this, arguments);
+    try { decorate(); } catch (e) { console.error(e); }
+  };
+})();
