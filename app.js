@@ -3,6 +3,7 @@
    ============================================================ */
 
 const API = 'api.php';
+const CAL_MIN_YEAR = 2026, CAL_MIN_MONTH = 12; // calendar starts in December 2026
 function askTypeName(name, what) {
   const t = prompt('This moves ' + what + ' to the Recycle Bin (restorable for 30 days).\n\nType the name exactly to confirm:\n' + name);
   if (t === null) return false;
@@ -10,6 +11,30 @@ function askTypeName(name, what) {
   return true;
 }
 (function(){const st=document.createElement('style');st.textContent='.cal-cat-dot{background:#FEF3C7!important;border-color:#FCD34D!important}.cal-cat-dot .cal-cat-title{font-weight:700;color:#92400E;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}.cal-cat-dot:hover{background:#D97706!important;border-color:#D97706!important}.cal-cat-dot:hover .cal-cat-title{color:#fff}';document.head.appendChild(st);})();
+
+/* ---------- Finished serves turn gray ---------- */
+(function(){
+  const st = document.createElement('style');
+  st.textContent = `
+  .cal-cell.cal-past{background:#F1F5F9!important;border-color:#E2E8F0!important}
+  .cal-cell.cal-past .cal-day-num{color:#94A3B8!important}
+  .cal-event-dot.cal-done,.cal-event-dot.cal-cat-dot.cal-done{background:#E2E8F0!important;border-color:#CBD5E1!important}
+  .cal-event-dot.cal-done .cal-ev-time,.cal-event-dot.cal-done .cal-cat-title{color:#64748B!important}
+  .cal-event-dot.cal-done .cal-ev-pct{background:#CBD5E1!important;color:#475569!important}
+  .cal-event-dot.cal-done:hover,.cal-event-dot.cal-cat-dot.cal-done:hover{background:#94A3B8!important;border-color:#94A3B8!important}
+  .cal-event-dot.cal-done:hover .cal-ev-time,.cal-event-dot.cal-done:hover .cal-cat-title,.cal-event-dot.cal-done:hover .cal-ev-pct{color:#fff!important}`;
+  document.head.appendChild(st);
+})();
+const SERVE_HOURS = 2; // a serve counts as done this many hours after it starts
+function todayYmd() {
+  const n = new Date();
+  return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0');
+}
+function isServeDone(dateStr, timeStr) {
+  if (!timeStr) return dateStr < todayYmd();
+  const t = String(timeStr).length === 5 ? timeStr + ':00' : String(timeStr).substring(0, 8);
+  return Date.now() > new Date(dateStr + 'T' + t).getTime() + SERVE_HOURS * 3600000;
+}
 
 async function apiCall(action, payload = null) {
   try {
@@ -698,14 +723,14 @@ async function editSlot(id, isAdmin = false) {
    ============================================================ */
 let calYear  = new Date().getFullYear();
 let calMonth = new Date().getMonth() + 1;
-if (calYear * 12 + calMonth < 2026 * 12 + 10) { calYear = 2026; calMonth = 10; }
+if (calYear * 12 + calMonth < CAL_MIN_YEAR * 12 + CAL_MIN_MONTH) { calYear = CAL_MIN_YEAR; calMonth = CAL_MIN_MONTH; }
 let mySlotId = null;
 let mySlotDow = null;  // DOW (0=Sun,6=Sat) of the leader's assigned slot
 let CURRENT_ATT_DATE = null;
 
 function initAttendancePage() {
   document.getElementById('calPrevBtn').addEventListener('click', () => {
-    if (calYear * 12 + calMonth <= 2026 * 12 + 10) return;
+    if (calYear * 12 + calMonth <= CAL_MIN_YEAR * 12 + CAL_MIN_MONTH) return;
     calMonth--; if (calMonth < 1) { calMonth = 12; calYear--; } loadCalendar();
   });
   document.getElementById('calNextBtn').addEventListener('click', () => {
@@ -796,12 +821,13 @@ async function loadCalendar() {
   const d = res.data;
   display.textContent = d.month_name;
   const pb = document.getElementById('calPrevBtn');
-  if (pb) { const atMin = calYear * 12 + calMonth <= 2026 * 12 + 10; pb.disabled = atMin; pb.style.opacity = atMin ? '.35' : ''; pb.style.cursor = atMin ? 'not-allowed' : ''; }
+  if (pb) { const atMin = calYear * 12 + calMonth <= CAL_MIN_YEAR * 12 + CAL_MIN_MONTH; pb.disabled = atMin; pb.style.opacity = atMin ? '.35' : ''; pb.style.cursor = atMin ? 'not-allowed' : ''; }
   document.getElementById('calMonthLabel').textContent = CURRENT_USER && CURRENT_USER.role === 'leader'
     ? 'Normal Serve · Your assigned slot schedule'
     : 'Normal Serve · All weekly time slots';
 
   grid.innerHTML = '';
+  const today = todayYmd();
   d.calendar.forEach(day => {
     if (day === null) {
       const blank = document.createElement('div');
@@ -818,7 +844,8 @@ async function loadCalendar() {
     const showFull = isWeekend || catEvs.length > 0;
     cell.className = 'cal-cell' +
       (showFull ? ' cal-weekend' : ' cal-weekday') +
-      (isToday   ? ' cal-today'   : '');
+      (isToday   ? ' cal-today'   : '') +
+      (day.date < today ? ' cal-past' : '');
 
     const dowName = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day.dow];
 
@@ -833,7 +860,7 @@ async function loadCalendar() {
     if (hasEventsForUser) {
       evHtml = slotEvs.map(ev => {
         const pct = ev.total > 0 ? Math.round((ev.present/ev.total)*100) : 0;
-        return `<div class="cal-event-dot" data-event-id="${ev.id}" data-date="${day.date}" title="${escapeHtml(ev.title)} — ${ev.present}/${ev.total}">
+        return `<div class="cal-event-dot${isServeDone(day.date, ev.time) ? ' cal-done' : ''}" data-event-id="${ev.id}" data-date="${day.date}" title="${escapeHtml(ev.title)} — ${ev.present}/${ev.total}">
           <span class="cal-ev-time">${ev.time ? formatTime(ev.time) : ''}</span>
           <span class="cal-ev-pct ${pct>=80?'hi':pct>=50?'mid':'lo'}">${pct}%</span>
         </div>`;
@@ -848,7 +875,7 @@ async function loadCalendar() {
     catEvs.forEach(ev => {
       CAT_EVENT_MAP[ev.id] = { ev: { title: ev.title, event_date: day.date, event_time: ev.time }, cat: ev.category };
       const cp = ev.total > 0 ? Math.round((ev.present / ev.total) * 100) : 0;
-      evHtml += `<div class="cal-event-dot cal-cat-dot" data-cat-id="${ev.id}" title="${escapeHtml(ev.category)} — ${escapeHtml(ev.title)} — ${ev.present}/${ev.total}"><span class="cal-cat-title">${escapeHtml(ev.title)}</span><span class="cal-ev-pct ${cp>=80?'hi':cp>=50?'mid':'lo'}">${cp}%</span></div>`;
+      evHtml += `<div class="cal-event-dot cal-cat-dot${isServeDone(day.date, ev.time) ? ' cal-done' : ''}" data-cat-id="${ev.id}" title="${escapeHtml(ev.category)} — ${escapeHtml(ev.title)} — ${ev.present}/${ev.total}"><span class="cal-cat-title">${escapeHtml(ev.title)}</span><span class="cal-ev-pct ${cp>=80?'hi':cp>=50?'mid':'lo'}">${cp}%</span></div>`;
     });
 
     cell.innerHTML = `
