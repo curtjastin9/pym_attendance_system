@@ -39,7 +39,7 @@ function snapshotYouth($pdo, $id) {
     $m = $s->fetch();
     if (!$m) return null;
     $out = ['member' => $m];
-    foreach (['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'] as $t) {
+    foreach (array_merge(['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'], pymYouthExtraTables()) as $t) {
         try { $q = $pdo->prepare("SELECT * FROM `$t` WHERE member_id = ?"); $q->execute([$id]); $out[$t] = $q->fetchAll(); }
         catch (Throwable $e) { $out[$t] = []; }
     }
@@ -89,7 +89,10 @@ switch ($action) {
             $getY->execute([strtolower(trim($u['full_name']))]);
             $yids = array_map('intval', $getY->fetchAll(PDO::FETCH_COLUMN));
             $getSL->execute([$id]);
+            $elu = [];
+            try { $q = $pdo->prepare("SELECT * FROM event_leader_users WHERE user_id = ?"); $q->execute([$id]); $elu = $q->fetchAll(); } catch (Throwable $e) {}
             $snap = [
+                'event_leader_users' => $elu,
                 'user'         => $u,
                 'slot_leaders' => $getSL->fetchAll(),
                 'youth'        => array_values(array_filter(array_map(fn($y) => snapshotYouth($pdo, (int)$y), $yids))),

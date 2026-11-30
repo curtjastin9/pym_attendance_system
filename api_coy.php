@@ -2,6 +2,7 @@
 require_once __DIR__ . '/session.php';
 header('Content-Type: application/json');
 require_once 'config.php';
+require_once 'security.php';
 
 $action = $_GET['action'] ?? '';
 $input  = json_decode(file_get_contents('php://input'), true);
@@ -269,6 +270,7 @@ switch ($action) {
         foreach ($ids as $mid) {
             if (!in_array($mid, $avail, true)) continue;
             $upd->execute([$slot, $mid]);
+            pymTrackSlotMove($pdo, $mid, null, $slot); // available members have no slot yet
             $count++;
         }
         if ($count === 0) respond(false, 'None of the selected members could be added (already assigned, slot leader, or Commission On Youth).');
@@ -279,13 +281,14 @@ switch ($action) {
         requireLogin();
         $id = (int)($input['id'] ?? 0);
         $slot = leaderSlotId($pdo);
+        $s = $pdo->prepare("SELECT slot_id FROM youth_members WHERE id = ?");
+        $s->execute([$id]);
+        $m = $s->fetch();
         if ($slot !== null) {
-            $s = $pdo->prepare("SELECT slot_id FROM youth_members WHERE id = ?");
-            $s->execute([$id]);
-            $m = $s->fetch();
             if (!$m || (int)$m['slot_id'] !== (int)$slot) respond(false, 'You can only remove members of your assigned slot.');
         }
         $pdo->prepare("UPDATE youth_members SET slot_id = NULL WHERE id = ?")->execute([$id]);
+        if ($m) pymTrackSlotMove($pdo, $id, $m['slot_id'], null);
         respond(true, 'Member removed from the slot.');
     }
 

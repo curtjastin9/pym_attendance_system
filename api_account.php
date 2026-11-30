@@ -171,8 +171,10 @@ switch ($action) {
         if (emailTaken($pdo, $key)) { dropCode($pdo, $r['id']); respond(false, 'This Gmail is already registered.'); }
         try {
             // Explicit id works even when the table has no AUTO_INCREMENT (TiDB)
+            $newId = nextId($pdo, 'users');
+            pymClearStaleRefs($pdo, 'user', $newId);
             $pdo->prepare("INSERT INTO users (id, username, password, full_name, role, status, email, email_key) VALUES (?,?,?,?,?,'pending',?,?)")
-                ->execute([nextId($pdo, 'users'), $p['username'], $p['hash'], $p['full_name'], $p['role'], $p['email'], $key]);
+                ->execute([$newId, $p['username'], $p['hash'], $p['full_name'], $p['role'], $p['email'], $key]);
         } catch (Throwable $e) {
             error_log('register_verify: ' . $e->getMessage());
             $m = 'Could not create the account. Please try again.';

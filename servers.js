@@ -148,7 +148,7 @@
   /* ---------- "Event leaders" (accounts + youth, checkbox list) ---------- */
   let ACCTS = null;
   async function accounts() {
-    if (ACCTS) return ACCTS;
+    if (ACCTS && ACCTS.length) return ACCTS;
     try {
       const r = await fetch('api_eventleaders.php?action=users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const j = await r.json();
@@ -160,8 +160,8 @@
     try {
       const r = await fetch('api_eventleaders.php?action=get', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_id: eventId }) });
       const j = await r.json();
-      return j.success ? j.data : { user_ids: [], youth_ids: [] };
-    } catch (e) { return { user_ids: [], youth_ids: [] }; }
+      return j.success ? j.data : null;
+    } catch (e) { return null; }
   }
 
   function mountLeaders(form, afterBox) {
@@ -181,6 +181,7 @@
           list = box.querySelector('.ldr-list'), chips = box.querySelector('.srv-chips'), count = box.querySelector('.ldr-count');
     const U = new Map(), Y = new Map(); // id -> name
     let allU = [], allY = [];
+    let keep = false, ticket = 0; // keep = saved leaders not loaded yet, so saving must not touch them
 
     const drawChips = () => {
       const n = U.size + Y.size;
@@ -227,12 +228,13 @@
 
     const api = {
       box,
-      get() { return { leader_user_ids: on.checked ? [...U.keys()] : [], leader_youth_ids: on.checked ? [...Y.keys()] : [] }; },
+      get() { return keep ? {} : { leader_user_ids: on.checked ? [...U.keys()] : [], leader_youth_ids: on.checked ? [...Y.keys()] : [] }; },
       async set(userIds, youthIds) {
         U.clear(); Y.clear();
         [allU, allY] = [await accounts(), await youth()];
-        (userIds || []).forEach(id => { const u = allU.find(x => String(x.id) === String(id)); if (u) U.set(String(u.id), u.full_name); });
-        (youthIds || []).forEach(id => { const y = allY.find(x => String(x.id) === String(id)); if (y) Y.set(String(y.id), y.full_name); });
+        // keep leaders that are not in the pick list (e.g. an inactive member) instead of dropping them
+        (userIds || []).forEach(id => { const u = allU.find(x => String(x.id) === String(id)); U.set(String(id), u ? u.full_name : 'Account #' + id); });
+        (youthIds || []).forEach(id => { const y = allY.find(x => String(x.id) === String(id)); Y.set(String(id), y ? y.full_name : 'Inactive member #' + id); });
         on.checked = (U.size + Y.size) > 0;
         inp.value = '';
         panel.classList.toggle('hidden', !on.checked);
@@ -240,11 +242,17 @@
       },
       async loadFor(eventId) {
         api.reset();
+        keep = true;
+        const mine = ++ticket;
         const d = await leadersOf(eventId);
+        if (mine !== ticket) return;
+        if (!d) { alert('Could not load the event leaders. Saving will keep them unchanged.'); return; }
         await api.set(d.user_ids, d.youth_ids);
+        if (mine === ticket) keep = false;
       },
-      reset() { on.checked = false; U.clear(); Y.clear(); inp.value = ''; panel.classList.add('hidden'); drawChips(); }
+      reset() { ticket++; keep = false; on.checked = false; U.clear(); Y.clear(); inp.value = ''; panel.classList.add('hidden'); drawChips(); }
     };
+    on.addEventListener('change', () => { ticket++; keep = false; }); // the user chose by hand
     form.addEventListener('reset', () => setTimeout(api.reset, 0));
     drawChips();
     return api;

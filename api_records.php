@@ -23,6 +23,7 @@ function validDate($d) {
 require_once 'security.php';
 if (!isset($_SESSION['user_id'])) respond(false, 'Your session has expired. Please log in again.');
 ensureExtraSchema($pdo);
+if (empty($_SESSION['excused_ok'])) { ensureExcusedSchema($pdo); $_SESSION['excused_ok'] = 1; }
 $LS = pymLeaderSlot($pdo); // null = secretariat, otherwise a leader (own slot only)
 
 switch ($action) {

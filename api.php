@@ -30,7 +30,7 @@ function purgeYouth($pdo, $ids) {
     $ids = array_values(array_filter(array_map('intval', (array)$ids)));
     if (!$ids) return;
     $ph = implode(',', array_fill(0, count($ids), '?'));
-    foreach (['attendance', 'event_attendance', 'event_servers', 'coy_holders', 'coy_committee_members'] as $t) {
+    foreach (array_merge(['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'], pymYouthExtraTables()) as $t) {
         try { $pdo->prepare("DELETE FROM `$t` WHERE member_id IN ($ph)")->execute($ids); } catch (Throwable $e) { error_log("purge $t: " . $e->getMessage()); }
     }
     $pdo->prepare("DELETE FROM youth_members WHERE id IN ($ph)")->execute($ids);
@@ -55,24 +55,11 @@ function snapshotYouth($pdo, $id) {
     $m = $s->fetch();
     if (!$m) return null;
     $out = ['member' => $m];
-    foreach (['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'] as $t) {
+    foreach (array_merge(['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'], pymYouthExtraTables()) as $t) {
         try { $q = $pdo->prepare("SELECT * FROM `$t` WHERE member_id = ?"); $q->execute([$id]); $out[$t] = $q->fetchAll(); }
         catch (Throwable $e) { $out[$t] = []; }
     }
     return $out;
-}
-function restoreRows($pdo, $table, $rows) {
-    foreach ((array)$rows as $r) {
-        if (!is_array($r) || !$r) continue;
-        $cols = array_keys($r);
-        try {
-            $pdo->prepare("INSERT IGNORE INTO `$table` (`" . implode('`,`', $cols) . "`) VALUES (" . implode(',', array_fill(0, count($cols), '?')) . ")")->execute(array_values($r));
-        } catch (Throwable $e) { error_log("restore $table: " . $e->getMessage()); }
-    }
-}
-function restoreYouth($pdo, $p) {
-    restoreRows($pdo, 'youth_members', [$p['member']]);
-    foreach (['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'] as $t) restoreRows($pdo, $t, $p[$t] ?? []);
 }
 function userLabel($pdo, $id) {
     $s = $pdo->prepare("SELECT full_name, username FROM users WHERE id = ?"); $s->execute([$id]);
@@ -345,12 +332,28 @@ switch ($action) {
                 $mem = $chk->fetch();
                 if (!$mem || (int)$mem['slot_id'] !== (int)$leaderSlotId) respond(false, 'You can only edit members in your assigned slot.');
             }
-            $os = $pdo->prepare("SELECT slot_id FROM youth_members WHERE id=?"); $os->execute([$id]);
-            $oldSlot = $os->fetchColumn();
+            $os = $pdo->prepare("SELECT slot_id, full_name FROM youth_members WHERE id=?"); $os->execute([$id]);
+            $oldRow = $os->fetch();
+            if (!$oldRow) respond(false, 'Member not found. Please reload the page.');
+            $oldSlot = $oldRow['slot_id'];
+            $oldName = $oldRow['full_name'];
+            // If this member has a user account, rename it too (otherwise a duplicate member gets created)
+            $renameUser = null;
+            if (strcasecmp(trim($oldName), $full_name) !== 0 && pymCountName($pdo, 'youth_members', $oldName) === 1 && pymCountName($pdo, 'users', $oldName) > 0) {
+                if ($leaderSlotId !== null) respond(false, 'This member has a user account. Only the Secretariat can rename them.');
+                if (pymCountName($pdo, 'users', $full_name) > 0) respond(false, 'Another user account already has that name.');
+                $renameUser = $oldName;
+            }
             $stmt = $pdo->prepare("UPDATE youth_members SET full_name=?, contact=?, address=?, birthdate=?, slot_id=?, status=? WHERE id=?");
             $stmt->execute([$full_name, $contact, $address, $birthdate, $slot_id, $status, $id]);
             if ($scholar !== null && $leaderSlotId === null) $pdo->prepare("UPDATE youth_members SET scholar_type=? WHERE id=?")->execute([$scholar, $id]);
-            if ($leaderSlotId === null) $pdo->prepare("UPDATE youth_members SET joined_pym_since=? WHERE id=?")->execute([$joined, $id]);
+            if ($leaderSlotId === null && array_key_exists('joined_pym_since', $input)) $pdo->prepare("UPDATE youth_members SET joined_pym_since=? WHERE id=?")->execute([$joined, $id]);
+            if ($renameUser !== null) {
+                $mine = $pdo->prepare("SELECT id FROM users WHERE LOWER(TRIM(full_name)) = LOWER(TRIM(?))"); $mine->execute([$renameUser]);
+                $uids = array_map('intval', $mine->fetchAll(PDO::FETCH_COLUMN));
+                $pdo->prepare("UPDATE users SET full_name=? WHERE LOWER(TRIM(full_name)) = LOWER(TRIM(?))")->execute([$full_name, $renameUser]);
+                if (in_array((int)$_SESSION['user_id'], $uids, true)) $_SESSION['full_name'] = $full_name;
+            }
             pymSlotChange($pdo, (int)$id, $oldSlot, $slot_id);
             respond(true, 'Member updated successfully.');
         } else {
@@ -360,7 +363,9 @@ switch ($action) {
                 if ($d->fetch()) respond(false, 'duplicate');
             }
             $stmt = $pdo->prepare("INSERT INTO youth_members (id, full_name, contact, address, birthdate, slot_id, status, scholar_type, joined_pym_since) VALUES (?,?,?,?,?,?,?,?,?)");
-            $stmt->execute([nextId($pdo, 'youth_members'), $full_name, $contact, $address, $birthdate, $slot_id, $status, $scholar ?? 'none', $joined]);
+            $newId = nextId($pdo, 'youth_members');
+            pymClearStaleRefs($pdo, 'member', $newId);
+            $stmt->execute([$newId, $full_name, $contact, $address, $birthdate, $slot_id, $status, $scholar ?? 'none', $joined]);
             respond(true, 'Member added successfully.');
         }
     }
@@ -408,12 +413,15 @@ switch ($action) {
         if ($title === '' || $event_date === '') respond(false, 'Title and date are required.');
         if ($event_time === '') $event_time = null;
         if ($id) {
-            $stmt = $pdo->prepare("UPDATE events SET title=?, type=?, event_date=?, event_time=?, location=? WHERE id=?");
+            // a category event must stay type 'category' even when edited from the simple form
+            $stmt = $pdo->prepare("UPDATE events SET title=?, type=IF(category_id IS NULL, ?, 'category'), event_date=?, event_time=?, location=? WHERE id=?");
             $stmt->execute([$title, $type, $event_date, $event_time, $location, $id]);
             respond(true, 'Event updated successfully.');
         } else {
             $stmt = $pdo->prepare("INSERT INTO events (id, title, type, event_date, event_time, location) VALUES (?,?,?,?,?,?)");
-            $stmt->execute([nextId($pdo, 'events'), $title, $type, $event_date, $event_time, $location]);
+            $newId = nextId($pdo, 'events');
+            pymClearStaleRefs($pdo, 'event', $newId);
+            $stmt->execute([$newId, $title, $type, $event_date, $event_time, $location]);
             respond(true, 'Event added successfully.');
         }
     }
@@ -906,6 +914,18 @@ switch ($action) {
             $stmt = $pdo->prepare("SELECT id FROM users WHERE username=? AND id != ?");
             $stmt->execute([$username, $id]);
             if ($stmt->fetch()) respond(false, 'That username is already taken.');
+            $cur = $pdo->prepare("SELECT full_name, slot_id FROM users WHERE id=?");
+            $cur->execute([$id]);
+            $before = $cur->fetch();
+            if (!$before) respond(false, 'User not found. Please reload the page.');
+            // The edit form does not send slot_id: keep the current one instead of erasing it
+            if (!array_key_exists('slot_id', $input)) $slot_id = $before['slot_id'];
+            $oldName = $before['full_name'];
+            // Rename the linked youth record too, so attendance stays with the same person
+            $renameYouth = strcasecmp(trim($oldName), $full_name) !== 0
+                && pymCountName($pdo, 'users', $oldName) === 1
+                && pymCountName($pdo, 'youth_members', $oldName) === 1
+                && pymCountName($pdo, 'youth_members', $full_name) === 0;
             if ($password !== '') {
                 if (strlen($password) < 6) respond(false, 'Password must be at least 6 characters.');
                 $hash = password_hash($password, PASSWORD_BCRYPT);
@@ -915,6 +935,8 @@ switch ($action) {
                 $stmt = $pdo->prepare("UPDATE users SET full_name=?, username=?, role=?, slot_id=?, status=? WHERE id=?");
                 $stmt->execute([$full_name, $username, $role, $slot_id, $status, $id]);
             }
+            if ($renameYouth) $pdo->prepare("UPDATE youth_members SET full_name=? WHERE LOWER(TRIM(full_name)) = LOWER(TRIM(?))")->execute([$full_name, $oldName]);
+            if ((int)$id === (int)$_SESSION['user_id']) { $_SESSION['full_name'] = $full_name; $_SESSION['username'] = $username; }
             logActivity($pdo, 'save_user', $full_name . ' (' . $username . ')', "Updated: role=$role, status=$status" . ($password !== '' ? ', password changed' : ''));
             respond(true, 'User updated successfully.');
         } else {
@@ -924,7 +946,9 @@ switch ($action) {
             if ($stmt->fetch()) respond(false, 'That username is already taken.');
             $hash = password_hash($password, PASSWORD_BCRYPT);
             $stmt = $pdo->prepare("INSERT INTO users (id, full_name, username, password, role, slot_id, status) VALUES (?,?,?,?,?,?,?)");
-            $stmt->execute([nextId($pdo, 'users'), $full_name, $username, $hash, $role, $slot_id, $status]);
+            $newId = nextId($pdo, 'users');
+            pymClearStaleRefs($pdo, 'user', $newId);
+            $stmt->execute([$newId, $full_name, $username, $hash, $role, $slot_id, $status]);
             logActivity($pdo, 'save_user', $full_name . ' (' . $username . ')', "Created: role=$role, status=$status");
             respond(true, 'User added successfully.');
         }
@@ -959,11 +983,14 @@ switch ($action) {
         $m->execute([strtolower(trim($u['full_name']))]);
         $yids = $m->fetchAll(PDO::FETCH_COLUMN);
         $sl = $pdo->prepare("SELECT * FROM slot_leaders WHERE user_id=?"); $sl->execute([$id]);
-        $snapU = ['user' => $u, 'slot_leaders' => $sl->fetchAll(), 'youth' => array_values(array_filter(array_map(fn($y) => snapshotYouth($pdo, (int)$y), $yids)))];
+        $elu = [];
+        try { $q = $pdo->prepare("SELECT * FROM event_leader_users WHERE user_id=?"); $q->execute([$id]); $elu = $q->fetchAll(); } catch (Throwable $e) {}
+        $snapU = ['user' => $u, 'event_leader_users' => $elu, 'slot_leaders' => $sl->fetchAll(), 'youth' => array_values(array_filter(array_map(fn($y) => snapshotYouth($pdo, (int)$y), $yids)))];
         try {
             $pdo->beginTransaction();
             trashSave($pdo, 'user', $u['full_name'], $snapU);
             $pdo->prepare("DELETE FROM slot_leaders WHERE user_id=?")->execute([$id]);
+            try { $pdo->prepare("DELETE FROM event_leader_users WHERE user_id=?")->execute([$id]); } catch (Throwable $e) {}
             $pdo->prepare("UPDATE groups_slots SET leader_id = NULL WHERE leader_id=?")->execute([$id]);
             if (!empty($u['email_key'])) {
                 try { $pdo->prepare("DELETE FROM email_codes WHERE email_key=?")->execute([$u['email_key']]); } catch (Throwable $e) {}
@@ -1010,28 +1037,35 @@ switch ($action) {
         if (!$t) respond(false, 'Item not found or already expired.');
         $p = json_decode($t['payload'], true);
         if (!is_array($p)) respond(false, 'The backup data is damaged.');
-        $ex = $pdo->prepare("SELECT id FROM youth_members WHERE id = ?");
+        $same = $pdo->prepare("SELECT id FROM youth_members WHERE id = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?))");
         if ($t['kind'] === 'youth') {
-            $ex->execute([(int)$p['member']['id']]);
-            if ($ex->fetch()) respond(false, 'This member already exists.');
+            $same->execute([(int)$p['member']['id'], $p['member']['full_name']]);
+            if ($same->fetch()) respond(false, 'This member already exists.');
         } else {
-            $c = $pdo->prepare("SELECT id FROM users WHERE id = ? OR username = ?");
-            $c->execute([(int)$p['user']['id'], $p['user']['username']]);
-            if ($c->fetch()) respond(false, 'A user with this username or ID already exists.');
+            $c = $pdo->prepare("SELECT id FROM users WHERE username = ?");
+            $c->execute([$p['user']['username']]);
+            if ($c->fetch()) respond(false, 'A user with this username already exists.');
         }
+        ensureEventLeaderSchema($pdo); pymEnsureSlotHistory($pdo); // create tables before the transaction
         try {
             $pdo->beginTransaction();
             if ($t['kind'] === 'youth') {
-                restoreYouth($pdo, $p);
+                pymRestoreYouth($pdo, $p);
             } else {
-                restoreRows($pdo, 'users', [$p['user']]);
-                restoreRows($pdo, 'slot_leaders', $p['slot_leaders'] ?? []);
+                $u = $p['user'];
+                $c = $pdo->prepare("SELECT id FROM users WHERE id = ?");
+                $c->execute([(int)$u['id']]);
+                if ($c->fetch()) $u['id'] = nextId($pdo, 'users');
+                pymClearStaleRefs($pdo, 'user', $u['id']);
+                pymRestoreRow($pdo, 'users', $u);
+                pymRestoreChildren($pdo, 'slot_leaders', $p['slot_leaders'] ?? [], 'user_id', (int)$u['id']);
+                pymRestoreChildren($pdo, 'event_leader_users', $p['event_leader_users'] ?? [], 'user_id', (int)$u['id']);
                 foreach (($p['slot_leaders'] ?? []) as $r) {
-                    $pdo->prepare("UPDATE groups_slots SET leader_id = ? WHERE id = ? AND leader_id IS NULL")->execute([$r['user_id'], $r['slot_id']]);
+                    $pdo->prepare("UPDATE groups_slots SET leader_id = ? WHERE id = ? AND leader_id IS NULL")->execute([$u['id'], $r['slot_id']]);
                 }
                 foreach (($p['youth'] ?? []) as $y) {
-                    $ex->execute([(int)$y['member']['id']]);
-                    if (!$ex->fetch()) restoreYouth($pdo, $y);
+                    $same->execute([(int)$y['member']['id'], $y['member']['full_name']]);
+                    if (!$same->fetch()) pymRestoreYouth($pdo, $y);
                 }
             }
             $pdo->prepare("DELETE FROM trash WHERE id = ?")->execute([$tid]);
@@ -1090,10 +1124,20 @@ switch ($action) {
         $c = $stmt->fetch();
         if (!$c) respond(false, 'Category not found.');
         if ((int)$c['is_system'] === 1) respond(false, 'The Normal Serve category cannot be deleted.');
-        $pdo->prepare("DELETE FROM event_attendance WHERE event_id IN (SELECT id FROM events WHERE category_id = ?)")->execute([$id]);
-        try { $pdo->prepare("DELETE FROM event_servers WHERE event_id IN (SELECT id FROM events WHERE category_id = ?)")->execute([$id]); } catch (Throwable $e) {}
-        $pdo->prepare("DELETE FROM events WHERE category_id = ?")->execute([$id]);
-        $pdo->prepare("DELETE FROM event_categories WHERE id = ?")->execute([$id]);
+        ensureEventLeaderSchema($pdo); // before the transaction
+        $q = $pdo->prepare("SELECT id FROM events WHERE category_id = ?");
+        $q->execute([$id]);
+        $eids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+        try {
+            $pdo->beginTransaction();
+            foreach ($eids as $eid) pymClearStaleRefs($pdo, 'event', $eid);
+            $pdo->prepare("DELETE FROM events WHERE category_id = ?")->execute([$id]);
+            $pdo->prepare("DELETE FROM event_categories WHERE id = ?")->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            respond(false, 'Failed to delete category: ' . $e->getMessage());
+        }
         logActivity($pdo, 'delete_category', 'Category #' . $id, 'Category, its events and their attendance deleted');
         respond(true, 'Category and its events deleted.');
     }
@@ -1128,6 +1172,7 @@ switch ($action) {
                     ->execute([$title, $event_date, $event_time, $location, $category_id, $has, $eid]);
             } else {
                 $eid = nextId($pdo, 'events');
+                pymClearStaleRefs($pdo, 'event', $eid);
                 $pdo->prepare("INSERT INTO events (id, title, type, event_date, event_time, location, category_id, has_servers) VALUES (?,?,?,?,?,?,?,?)")
                     ->execute([$eid, $title, 'category', $event_date, $event_time, $location, $category_id, $has]);
             }

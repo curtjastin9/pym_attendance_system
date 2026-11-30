@@ -255,7 +255,7 @@ function pymSyncUserYouth($pdo) {
         if (!$rows) return;
         $nid = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM youth_members")->fetchColumn() + 1;
         $ins = $pdo->prepare("INSERT INTO youth_members (id, full_name, status) VALUES (?,?,'active')");
-        foreach ($rows as $n) $ins->execute([$nid++, substr($n, 0, 100)]);
+        foreach ($rows as $n) { pymClearStaleRefs($pdo, 'member', $nid); $ins->execute([$nid++, substr($n, 0, 100)]); }
     } catch (Throwable $e) { error_log('sync user youth: ' . $e->getMessage()); }
 }
 
@@ -313,4 +313,132 @@ function pymEventServers($pdo) {
             $out[(int)$r['event_id']][] = ['member_id' => (int)$r['member_id'], 'full_name' => $r['full_name']];
     } catch (Throwable $e) { error_log('event servers: ' . $e->getMessage()); }
     return $out;
+}
+
+/* ---------- Data safety helpers ---------- */
+
+/** Ids are MAX(id)+1, so a deleted id gets used again. Remove leftover rows of the old owner
+ *  before a NEW member / user / event takes that id. Call only with a brand new id. */
+function pymClearStaleRefs($pdo, $kind, $id) {
+    $id = (int)$id;
+    $map = [
+        'member' => ['attendance' => 'member_id', 'event_attendance' => 'member_id', 'event_servers' => 'member_id',
+                     'event_slot_servers' => 'member_id', 'event_leader_youth' => 'member_id', 'member_slot_history' => 'member_id',
+                     'coy_holders' => 'member_id', 'coy_committee_members' => 'member_id', 'slot_change_requests' => 'member_id'],
+        'user'   => ['slot_leaders' => 'user_id', 'event_leader_users' => 'user_id', 'leader_slot_requests' => 'user_id'],
+        'event'  => ['event_attendance' => 'event_id', 'event_servers' => 'event_id', 'event_leader_users' => 'event_id',
+                     'event_leader_youth' => 'event_id'],
+    ];
+    foreach ($map[$kind] ?? [] as $t => $col) {
+        try { $pdo->prepare("DELETE FROM `$t` WHERE `$col` = ?")->execute([$id]); }
+        catch (Throwable $e) { /* table not created yet */ }
+    }
+    $extra = [
+        'member' => "DELETE FROM slot_change_requests WHERE swap_member_id = ?",
+        'user'   => "DELETE FROM leader_slot_requests WHERE with_user_id = ?",
+        'event'  => "DELETE FROM event_slots WHERE event_id = ?",
+    ];
+    if (isset($extra[$kind])) {
+        try { $pdo->prepare($extra[$kind])->execute([$id]); } catch (Throwable $e) {}
+    }
+}
+
+/** Fixes members whose slot was changed without a history entry (they were hidden from the
+ *  attendance list and their attendance was silently not saved). Effective from today. */
+function pymRepairSlotHistory($pdo) {
+    try {
+        $hist = pymSlotHistory($pdo);
+        if (!$hist) return;
+        foreach ($pdo->query("SELECT id, slot_id FROM youth_members")->fetchAll() as $m) {
+            $mid = (int)$m['id'];
+            if (!isset($hist[$mid])) continue;
+            $last = end($hist[$mid])[1];
+            $cur = $m['slot_id'] === null ? null : (int)$m['slot_id'];
+            if ($last !== $cur) pymSlotChange($pdo, $mid, $last, $cur);
+        }
+    } catch (Throwable $e) { error_log('slot history repair: ' . $e->getMessage()); }
+}
+
+/** Use when a slot is changed outside of Edit Member. Only needed if the member already has history. */
+function pymTrackSlotMove($pdo, $memberId, $oldSlot, $newSlot) {
+    $oldSlot = ($oldSlot === false || $oldSlot === '') ? null : $oldSlot;
+    if ($oldSlot === null) {
+        $hist = pymSlotHistory($pdo);
+        if (!isset($hist[(int)$memberId])) return; // first assignment: the current slot applies
+    }
+    pymSlotChange($pdo, $memberId, $oldSlot, $newSlot);
+}
+
+/** A user account and its youth record are linked by full name, so both must be renamed together. */
+function pymCountName($pdo, $table, $name) {
+    $s = $pdo->prepare("SELECT COUNT(*) FROM `$table` WHERE LOWER(TRIM(full_name)) = LOWER(TRIM(?))");
+    $s->execute([$name]);
+    return (int)$s->fetchColumn();
+}
+
+/** Writes attendance rows safely. $key = ['slot_id' => 1, 'att_date' => '...'] or ['event_id' => 5].
+ *  Each row is [member_id, status, time_in, reason]. Absent = no row.
+ *  Never overwrites another member's row when two people save at the same time. */
+function pymWriteAttendance($pdo, $table, array $key, array $rows) {
+    $rows = array_values(array_column($rows, null, 0)); // one row per member (last one wins)
+    $cols = array_keys($key);
+    $where = implode(' AND ', array_map(fn($c) => "`$c` = ?", $cols));
+    for ($try = 1; ; $try++) {
+        try {
+            $pdo->beginTransaction();
+            $del = $pdo->prepare("DELETE FROM `$table` WHERE member_id = ? AND $where");
+            foreach ($rows as $r) $del->execute(array_merge([$r[0]], array_values($key)));
+            $id = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM `$table`")->fetchColumn() + 1;
+            $ins = $pdo->prepare("INSERT INTO `$table` (id, member_id, `" . implode('`,`', $cols) . "`, status, time_in, reason) VALUES (?,?,"
+                . str_repeat('?,', count($cols)) . "?,?,?)");
+            foreach ($rows as [$mid, $status, $time, $reason]) {
+                if ($status !== 'absent') $ins->execute(array_merge([$id++, $mid], array_values($key), [$status, $time, $reason]));
+            }
+            $pdo->commit();
+            return;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $code = (string)$e->getCode();
+            if ($try >= 5 || ($code !== '23000' && $code !== '40001' && $code !== 'HY000')) throw $e;
+            usleep(random_int(30000, 150000));
+        }
+    }
+}
+
+/* ---------- Recycle Bin: complete backup + safe restore ---------- */
+function pymYouthExtraTables() { return ['event_servers', 'event_slot_servers', 'event_leader_youth', 'member_slot_history']; }
+
+/** Inserts a backed-up row. Child rows get a fresh id. Throws if the row cannot be saved. */
+function pymRestoreRow($pdo, $table, array $row) {
+    $cols = array_keys($row);
+    $pdo->prepare("INSERT INTO `$table` (`" . implode('`,`', $cols) . "`) VALUES (" . implode(',', array_fill(0, count($cols), '?')) . ")")
+        ->execute(array_values($row));
+}
+function pymRestoreChildren($pdo, $table, $rows, $col = null, $value = null) {
+    foreach ((array)$rows as $r) {
+        if (!is_array($r) || !$r) continue;
+        if ($col !== null) $r[$col] = $value;
+        for ($try = 1; ; $try++) {
+            if (array_key_exists('id', $r)) $r['id'] = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM `$table`")->fetchColumn() + 1;
+            try { pymRestoreRow($pdo, $table, $r); break; }
+            catch (PDOException $e) {
+                // 23000 = already there, or its position / committee no longer exists: skip that row only.
+                // Anything else aborts the whole restore so the backup is NOT thrown away.
+                if ((string)$e->getCode() !== '23000') throw $e;
+                break;
+            }
+        }
+    }
+}
+/** Restores one youth member with all records. Gets a new id if the old one is now used by someone else. */
+function pymRestoreYouth($pdo, array $p) {
+    $m = $p['member'];
+    $s = $pdo->prepare("SELECT full_name FROM youth_members WHERE id = ?");
+    $s->execute([(int)$m['id']]);
+    if ($s->fetch()) $m['id'] = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM youth_members")->fetchColumn() + 1;
+    pymClearStaleRefs($pdo, 'member', $m['id']);
+    pymRestoreRow($pdo, 'youth_members', $m);
+    foreach (array_merge(['attendance', 'event_attendance', 'coy_holders', 'coy_committee_members'], pymYouthExtraTables()) as $t) {
+        pymRestoreChildren($pdo, $t, $p[$t] ?? [], 'member_id', (int)$m['id']);
+    }
 }

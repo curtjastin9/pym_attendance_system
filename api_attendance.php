@@ -4,6 +4,7 @@ header('Content-Type: application/json');
 require_once 'config.php';
 require_once 'security.php';
 require_once 'eventleaders_lib.php';
+require_once 'attendance_schema.php';
 
 $action = $_GET['action'] ?? '';
 $input  = json_decode(file_get_contents('php://input'), true);
@@ -47,6 +48,9 @@ function nextId($pdo, $table) {
 requireLogin();
 ensureExtraSchema($pdo);
 ensureEventServerSchema($pdo);
+// the "excused" status and the reason column must exist or saving fails
+if (empty($_SESSION['excused_ok'])) { ensureExcusedSchema($pdo); $_SESSION['excused_ok'] = 1; }
+if (in_array($action, ['get_slot_attendance', 'save_slot_attendance'], true)) pymRepairSlotHistory($pdo);
 
 function checkSlotAccess($pdo, $slot_id, $date) {
     if (!$slot_id || !$date) respond(false, 'Please select a slot and date.');
@@ -132,6 +136,7 @@ switch ($action) {
         $chk  = $pdo->prepare("SELECT id, full_name, slot_id, status FROM youth_members WHERE id = ?");
         $clean = [];
         $seen = [];
+        $skipped = [];
         foreach ($records as $r) {
             [$mid, $status, $time, $reason] = cleanRecord($r);
             if (!$mid || isset($seen[$mid])) continue;
@@ -139,7 +144,10 @@ switch ($action) {
             $m = $chk->fetch();
             if (!$m) continue;
             $home = (int)pymSlotOn($hist, $m, $date) === $slot_id || (($LSM[$mid] ?? 0) === $slot_id);
-            if (!$home && (empty($r['visitor']) || $m['status'] !== 'active')) continue;
+            if (!$home && (empty($r['visitor']) || $m['status'] !== 'active')) {
+                if ($status !== 'absent') $skipped[] = $m['full_name'];
+                continue;
+            }
             $seen[$mid] = true;
             $names[$mid] = $m['full_name'] . ($home ? '' : ' (volunteer)');
             if ($status === 'excused' && ($reason === null || $reason === '')) {
@@ -158,19 +166,9 @@ switch ($action) {
             $was = $old[$mid] ?? 'absent';
             if ($was !== $status) $chg[] = ($names[$mid] ?? $mid) . ': ' . $was . ' → ' . $status;
         }
-        $ins = $pdo->prepare("INSERT INTO attendance (id, member_id, slot_id, att_date, status, time_in, reason) VALUES (?,?,?,?,?,?,?)
-            ON DUPLICATE KEY UPDATE status = VALUES(status), time_in = VALUES(time_in), reason = VALUES(reason)");
         try {
-            $pdo->beginTransaction();
-            $id = nextId($pdo, 'attendance');
-            $del = $pdo->prepare("DELETE FROM attendance WHERE member_id = ? AND slot_id = ? AND att_date = ?");
-            foreach ($clean as [$mid, $status, $time, $reason]) {
-                if ($status === 'absent') $del->execute([$mid, $slot_id, $date]);
-                else $ins->execute([$id++, $mid, $slot_id, $date, $status, $time, $reason]);
-            }
-            $pdo->commit();
+            pymWriteAttendance($pdo, 'attendance', ['slot_id' => $slot_id, 'att_date' => $date], $clean);
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
             error_log('save_slot_attendance: ' . $e->getMessage());
             respond(false, 'Failed to save attendance: ' . $e->getMessage());
         }
@@ -189,6 +187,7 @@ switch ($action) {
             $sn = $pdo->prepare("SELECT name FROM groups_slots WHERE id = ?"); $sn->execute([$slot_id]);
             logActivity($pdo, 'attendance', ($sn->fetchColumn() ?: 'Slot') . ' · ' . $date, countLine($cnt, count($chg)) . implode('; ', $chg));
         }
+        if ($skipped) respond(true, 'Attendance saved, but NOT saved for: ' . implode(', ', $skipped) . ' (no longer in this slot). Please reload the list.');
         respond(true, 'Attendance saved successfully.');
     }
 
@@ -250,19 +249,9 @@ switch ($action) {
             $was = $old[$mid] ?? 'absent';
             if ($was !== $status) $chg[] = ($nmap[$mid] ?? $mid) . ': ' . $was . ' → ' . $status;
         }
-        $ins = $pdo->prepare("INSERT INTO event_attendance (id, member_id, event_id, status, time_in, reason) VALUES (?,?,?,?,?,?)
-            ON DUPLICATE KEY UPDATE status = VALUES(status), time_in = VALUES(time_in), reason = VALUES(reason)");
         try {
-            $pdo->beginTransaction();
-            $id = nextId($pdo, 'event_attendance');
-            $del = $pdo->prepare("DELETE FROM event_attendance WHERE member_id = ? AND event_id = ?");
-            foreach ($clean as [$mid, $status, $time, $reason]) {
-                if ($status === 'absent') $del->execute([$mid, $event_id]);
-                else $ins->execute([$id++, $mid, $event_id, $status, $time, $reason]);
-            }
-            $pdo->commit();
+            pymWriteAttendance($pdo, 'event_attendance', ['event_id' => $event_id], $clean);
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
             error_log('save_event_att: ' . $e->getMessage());
             respond(false, 'Failed to save attendance: ' . $e->getMessage());
         }
