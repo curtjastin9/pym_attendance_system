@@ -92,6 +92,10 @@ function ensureUserPositionColumn($pdo) {
     if (!$pdo->query("SHOW COLUMNS FROM users LIKE 'coy_position_id'")->fetch()) {
         $pdo->exec("ALTER TABLE users ADD COLUMN coy_position_id int(11) DEFAULT NULL");
     }
+    // NEW: a user account can also be tagged with a Committee
+    if (!$pdo->query("SHOW COLUMNS FROM users LIKE 'coy_committee_id'")->fetch()) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN coy_committee_id int(11) DEFAULT NULL");
+    }
 }
 
 function coyMemberIds($pdo) {
@@ -117,13 +121,20 @@ function youthExists($pdo, $id) {
     return (bool)$s->fetch();
 }
 
-if (empty($_SESSION['coy_ok'])) { ensureCoy($pdo); ensureUserPositionColumn($pdo); $_SESSION['coy_ok'] = 1; }
+// 'coy_ok2' (new key) so already-open sessions also get the new column
+if (empty($_SESSION['coy_ok2'])) { ensureCoy($pdo); ensureUserPositionColumn($pdo); $_SESSION['coy_ok2'] = 1; }
 
 switch ($action) {
 
     case 'get_user_positions': {
         requireSecretariat();
-        $rows = $pdo->query("SELECT u.id, u.role, u.coy_position_id AS position_id, p.name AS position_name, g.name AS slot_name FROM users u LEFT JOIN coy_positions p ON p.id = u.coy_position_id LEFT JOIN slot_leaders sl ON sl.user_id = u.id LEFT JOIN groups_slots g ON g.id = sl.slot_id")->fetchAll();
+        $rows = $pdo->query("SELECT u.id, u.role, u.coy_position_id AS position_id, p.name AS position_name,
+                u.coy_committee_id AS committee_id, cm.name AS committee_name, g.name AS slot_name
+            FROM users u
+            LEFT JOIN coy_positions p ON p.id = u.coy_position_id
+            LEFT JOIN coy_committees cm ON cm.id = u.coy_committee_id
+            LEFT JOIN slot_leaders sl ON sl.user_id = u.id
+            LEFT JOIN groups_slots g ON g.id = sl.slot_id")->fetchAll();
         respond(true, '', $rows);
     }
 
@@ -139,12 +150,19 @@ switch ($action) {
         if (!$uid) respond(false, 'User not found.');
         $pos = $input['position_id'] ?? null;
         if ($pos === '' || $pos === 0 || $pos === '0') $pos = null;
+        $com = $input['committee_id'] ?? null;
+        if ($com === '' || $com === 0 || $com === '0') $com = null;
         if ($pos !== null) {
             $s = $pdo->prepare("SELECT id FROM coy_positions WHERE id = ?");
             $s->execute([$pos]);
             if (!$s->fetch()) respond(false, 'Invalid position.');
         }
-        $pdo->prepare("UPDATE users SET coy_position_id = ? WHERE id = ?")->execute([$pos, $uid]);
+        if ($com !== null) {
+            $s = $pdo->prepare("SELECT id FROM coy_committees WHERE id = ?");
+            $s->execute([$com]);
+            if (!$s->fetch()) respond(false, 'Invalid committee.');
+        }
+        $pdo->prepare("UPDATE users SET coy_position_id = ?, coy_committee_id = ? WHERE id = ?")->execute([$pos, $com, $uid]);
         respond(true, 'Position saved.');
     }
 
@@ -152,7 +170,14 @@ switch ($action) {
         requireLogin();
         $s = $pdo->prepare("SELECT p.id, p.name FROM users u JOIN coy_positions p ON p.id = u.coy_position_id WHERE u.id = ?");
         $s->execute([$_SESSION['user_id']]);
-        respond(true, '', $s->fetch() ?: null);
+        $r = $s->fetch();
+        if (!$r) {
+            $s = $pdo->prepare("SELECT cm.id, cm.name FROM users u JOIN coy_committees cm ON cm.id = u.coy_committee_id WHERE u.id = ?");
+            $s->execute([$_SESSION['user_id']]);
+            $r = $s->fetch();
+            if ($r) $r['name'] = $r['name'] . ' Committee';
+        }
+        respond(true, '', $r ?: null);
     }
 
     case 'get_coy': {

@@ -36,6 +36,7 @@
   .youth-search i{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-faint);font-size:12px}
   .youth-search input{width:100%;padding:9px 12px 9px 34px;border:1.5px solid var(--border);border-radius:var(--radius-sm);font-size:13px;outline:none}
   .youth-search input:focus{border-color:var(--sapphire-glow);box-shadow:0 0 0 3px rgba(59,130,246,.10)}
+  .status-pill.role-committee{background:#D1FAE5;color:#047857}
   `;
   const el = document.createElement('style');
   el.textContent = css;
@@ -301,18 +302,29 @@ async function onCoyClick(e) {
 }
 
 /* ------------------------------------------------------------
-   Users & Roles — Commission On Youth positions as roles
+   Users & Roles — COY positions + Committees as roles
+   Dropdown values: "p:<id>" = COY position, "c:<id>" = Committee
    ------------------------------------------------------------ */
 let USER_POS = {};
 let COY_POSITIONS = [];
+let COY_COMMITTEES = [];
 
 async function refreshPositionOptions() {
   const sel = document.getElementById('userPositionSelect');
   const res = await coyApi('get_coy');
   COY_POSITIONS = res.success ? res.data.positions : [];
+  COY_COMMITTEES = res.success ? res.data.committees : [];
   if (sel) {
+    const cur = sel.value;
     sel.innerHTML = '<option value="">— No position —</option>' +
-      COY_POSITIONS.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+      '<optgroup label="COY">' +
+        COY_POSITIONS.map(p => `<option value="p:${p.id}">${escapeHtml(p.name)}</option>`).join('') +
+      '</optgroup>' +
+      '<optgroup label="Committee">' +
+        COY_COMMITTEES.map(c => `<option value="c:${c.id}">${escapeHtml(c.name)}</option>`).join('') +
+      '</optgroup>';
+    sel.value = cur;
+    if (sel.value !== cur) sel.value = '';
   }
 }
 
@@ -340,7 +352,8 @@ async function decorateUsers() {
     if (r) {
       if (r.role === 'secretariat') pills.push('<span class="status-pill role-secretariat">Secretariat / Admin</span>');
       if (r.slot_name) pills.push(`<span class="status-pill role-leader">Slot Leader · ${escapeHtml(r.slot_name)}</span>`);
-      if (r.position_name) pills.push(`<span class="status-pill active">${escapeHtml(r.position_name)}</span>`);
+      if (r.position_name) pills.push(`<span class="status-pill active">COY · ${escapeHtml(r.position_name)}</span>`);
+      if (r.committee_name) pills.push(`<span class="status-pill role-committee">Committee · ${escapeHtml(r.committee_name)}</span>`);
     }
     td.innerHTML = pills.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${pills.join('')}</div>` : '<span style="color:var(--text-faint)">—</span>';
     tr.insertBefore(td, tr.children[3]);
@@ -359,7 +372,7 @@ async function decorateUsers() {
     await refreshPositionOptions();
     const sel = document.getElementById('userPositionSelect');
     const r = USER_POS[String(id)];
-    if (sel) sel.value = r && r.position_id ? String(r.position_id) : '';
+    if (sel) sel.value = r && r.position_id ? 'p:' + r.position_id : (r && r.committee_id ? 'c:' + r.committee_id : '');
   };
 })();
 
@@ -367,12 +380,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const form = document.getElementById('userForm');
   if (!form) return;
 
-  // Position field inside the user form
+  // Position / Committee field inside the user form
   const field = document.createElement('div');
   field.className = 'form-row';
   field.innerHTML = `
     <div class="form-field">
-      <label>Position <small>(Commission On Youth)</small></label>
+      <label>Position / Committee <small>(Commission On Youth)</small></label>
       <select id="userPositionSelect"><option value="">— No position —</option></select>
     </div>`;
   form.querySelector('.form-actions').before(field);
@@ -380,7 +393,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('showUserFormBtn').addEventListener('click', refreshPositionOptions);
   form.addEventListener('click', (e) => { if (e.target.closest('.edit-btn')) refreshPositionOptions(); });
 
-  // Capture-phase submit: save user, then save position
+  // Capture-phase submit: save user, then save position / committee
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -391,16 +404,19 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const res = await apiCall('save_user', data);
     if (res.success) {
+      const v = document.getElementById('userPositionSelect').value || '';
+      const [kind, pid] = v.split(':');
       await coyApi('set_user_position', {
         user_id: form.id.value || 0, username: data.username,
-        position_id: document.getElementById('userPositionSelect').value || null
+        position_id: kind === 'p' ? pid : null,
+        committee_id: kind === 'c' ? pid : null
       });
     }
     alert(res.message);
     if (res.success) { form.reset(); form.classList.add('hidden'); loadUsers(); }
   }, true);
 
-  // Sidebar badge shows the account's position
+  // Sidebar badge shows the account's position / committee
   (async () => {
     const r = await coyApi('get_my_position');
     if (!r.success || !r.data) return;
