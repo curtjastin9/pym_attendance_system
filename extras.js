@@ -62,11 +62,13 @@
   const _lds = loadDashboardStats;
   loadDashboardStats = async function () { await _lds(); try { await xAlerts(); } catch (e) {} };
 
-  /* ---------- Attendance rows: Volunteer + visitors ---------- */
+  /* ---------- Attendance rows: Volunteer + visitors ----------
+     CHANGE: a row starts UNMARKED (no button highlighted). Only a button the leader taps is highlighted.
+     Unmarked rows are still saved as Absent (absent = no row in the database), but the leader now SEES who was never touched. */
   const NOW = () => new Date().toTimeString().substring(0, 5);
   window.attRowHtml = function (m) {
     const ST = ['present', 'absent', 'excused'];
-    const s = ST.includes(m.status) ? m.status : 'absent';
+    const s = ST.includes(m.status) ? m.status : '';          // '' = not marked yet
     const vis = Number(m.visitor) === 1 || m.visitor === true;
     const tv = m.time_in ? m.time_in.substring(0, 5) : '';
     const seg = ST.map(x => `<button type="button" data-s="${x}" class="${x === s ? 'active' : ''}">${x.charAt(0).toUpperCase() + x.slice(1)}</button>`).join('');
@@ -99,9 +101,10 @@
   };
 
   attCollect = function (tbody) {
-    const records = []; let bad = null;
+    const records = []; let bad = null, unmarked = 0;
     tbody.querySelectorAll('tr[data-member-id]').forEach(row => {
-      const status = row.dataset.status || 'absent';
+      if (!row.dataset.status) unmarked++;
+      const status = row.dataset.status || 'absent';          // untouched rows are saved as Absent
       const reason = row.querySelector('.att-reason').value.trim();
       if (status === 'excused' && !reason && !bad) bad = row;
       records.push({
@@ -116,6 +119,9 @@
       attAskReason(bad.dataset.name, '').then(r => { if (r) { const i = bad.querySelector('.att-reason'); i.value = r; i.classList.remove('hidden'); } });
       return null;
     }
+    // Safety check: warn the leader about names that were never marked.
+    // (Delete the next line if you do not want this pop-up.)
+    if (unmarked && !confirm(unmarked + ' member(s) are not marked yet and will be saved as ABSENT.\n\nSave anyway?')) return null;
     return records;
   };
 
