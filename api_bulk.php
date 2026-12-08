@@ -7,6 +7,10 @@ $__map = [
     'locked_ids'         => 'api_bulkyouth.php',
     'bulk_delete_youth'  => 'api_bulkyouth.php',
     'bulk_delete_users'  => 'api_bulkusers.php',
+    'get_ns_slots'       => 'api_normalserve.php',
+    'bulk_add_slots'     => 'api_normalserve.php',
+    'delete_ns_slot'     => 'api_normalserve.php',
+    'clean_normal_serve' => 'api_normalserve.php',
 ];
 if (!isset($__map[$__a])) {
     header('Content-Type: application/json');
