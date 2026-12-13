@@ -214,7 +214,7 @@ if (session_status() === PHP_SESSION_NONE) {
 HTML;
             $html = preg_replace_callback('~<head>~i', function () use ($early) { return '<head>' . $early; }, $html, 1);
             $html = preg_replace('~<script[^>]*xlsx\.full\.min\.js[^>]*></script>\s*~i', '', $html, 1);
-            return preg_replace('~</body>~i', '<script src="admin_accounts.js"></script><script src="slotchange.js"></script></body>', $html, 1);
+            return preg_replace('~</body>~i', '<script src="admin_accounts.js"></script><script src="slot_assign.js?v=1"></script><script src="slotchange.js"></script></body>', $html, 1);
         });
     }
 })();
