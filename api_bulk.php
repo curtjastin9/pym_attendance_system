@@ -17,6 +17,8 @@ $__map = [
     'get_group'            => 'api_eventgroup.php',
     'apply_group_people'   => 'api_eventgroup.php',
     'save_group_details'   => 'api_eventgroup.php',
+    'get_att_flags'        => 'api_attendees.php',
+    'set_att_flag'         => 'api_attendees.php',
 ];
 if (!isset($__map[$__a])) {
     header('Content-Type: application/json');

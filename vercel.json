@@ -28,7 +28,7 @@
     { "src": "/", "dest": "/home.php" },
     { "src": "/(index|login)\\.html", "dest": "/home.php" },
     { "src": "/(home|index|login|api|api_records|api_coy|api_attendance|api_account|api_slotchange|api_eventleaders|api_bulk)\\.php", "dest": "/$1.php" },
-    { "src": "/(session|config|security|attendance_schema|mail|eventleaders_lib|api_bulkdelete|api_bulkyouth|api_bulkusers|api_timeslot|api_normalserve|api_eventgroup)\\.php", "status": 404, "dest": "/home.php" },
+    { "src": "/(session|config|security|attendance_schema|mail|eventleaders_lib|api_bulkdelete|api_bulkyouth|api_bulkusers|api_timeslot|api_normalserve|api_eventgroup|api_attendees)\\.php", "status": 404, "dest": "/home.php" },
     { "handle": "filesystem" },
     { "src": "/logo\\.png", "dest": "/LOGO.png" }
   ]
