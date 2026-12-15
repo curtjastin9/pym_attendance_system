@@ -16,6 +16,7 @@ $__map = [
     'clean_normal_serve' => 'api_normalserve.php',
     'get_group'            => 'api_eventgroup.php',
     'apply_group_people'   => 'api_eventgroup.php',
+    'apply_group_flags'    => 'api_eventgroup.php',
     'save_group_details'   => 'api_eventgroup.php',
     'get_att_flags'        => 'api_attendees.php',
     'set_att_flag'         => 'api_attendees.php',
