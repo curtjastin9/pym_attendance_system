@@ -1,9 +1,10 @@
 <?php
-/* Event attendees flag (events.has_attendees, default 1). Reached through api_bulk.php. */
+/* Event attendees flag (events.has_attendees, default 1) + event leaders on top + event volunteers. Reached through api_bulk.php. */
 require_once __DIR__ . '/session.php';
 header('Content-Type: application/json');
 require_once 'config.php';
 require_once 'security.php';
+require_once 'eventleaders_lib.php';
 $action = $_GET['action'] ?? '';
 $in = json_decode(file_get_contents('php://input'), true);
 if (!is_array($in)) $in = [];
@@ -19,6 +20,32 @@ if (empty($_SESSION['att_flag_ok'])) {
 switch ($action) {
     case 'get_att_flags':
         respond(true, '', array_map('intval', $pdo->query("SELECT id FROM events WHERE has_attendees = 0")->fetchAll(PDO::FETCH_COLUMN)));
+    case 'get_event_roles': {
+        $eid = (int)($in['event_id'] ?? 0);
+        $ids = pymEventLeaderYouthIds($pdo, $eid);
+        try {
+            $s = $pdo->prepare("SELECT y.id FROM event_leader_users l
+                JOIN users u ON u.id = l.user_id
+                JOIN youth_members y ON LOWER(TRIM(y.full_name)) = LOWER(TRIM(u.full_name))
+                WHERE l.event_id = ?");
+            $s->execute([$eid]);
+            foreach ($s->fetchAll(PDO::FETCH_COLUMN) as $id) $ids[] = (int)$id;
+        } catch (Throwable $e) { error_log('event roles: ' . $e->getMessage()); }
+        respond(true, '', array_values(array_unique($ids)));
+    }
+    case 'get_event_search': {
+        $eid = (int)($in['event_id'] ?? 0);
+        if (!$eid) respond(false, 'Please open an event first.');
+        if (!isCoyOfficer($pdo) && pymEventLeaderState($pdo, $eid) !== 'open') respond(false, 'Only the Secretariat, Commission On Youth officers or the leaders of this event can add volunteers.');
+        $q = trim((string)($in['q'] ?? ''));
+        $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
+        $ex = array_values(array_filter(array_map('intval', is_array($in['exclude'] ?? null) ? $in['exclude'] : []), fn($x) => $x > 0));
+        $sql = "SELECT y.id, y.full_name, g.name AS slot_name FROM youth_members y LEFT JOIN groups_slots g ON g.id = y.slot_id
+            WHERE y.status = 'active' AND y.full_name LIKE ?" . ($ex ? " AND y.id NOT IN (" . implode(',', array_fill(0, count($ex), '?')) . ")" : "") . " ORDER BY y.full_name ASC LIMIT 40";
+        $st = $pdo->prepare($sql);
+        $st->execute(array_merge([$like], $ex));
+        respond(true, '', $st->fetchAll());
+    }
     case 'set_att_flag': {
         if (($_SESSION['role'] ?? '') !== 'secretariat') respond(false, 'You do not have permission to perform this action.');
         $v = empty($in['value']) ? 0 : 1;

@@ -20,6 +20,8 @@ $__map = [
     'save_group_details'   => 'api_eventgroup.php',
     'get_att_flags'        => 'api_attendees.php',
     'set_att_flag'         => 'api_attendees.php',
+    'get_event_roles'      => 'api_attendees.php',
+    'get_event_search'     => 'api_attendees.php',
 ];
 if (!isset($__map[$__a])) {
     header('Content-Type: application/json');
