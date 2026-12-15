@@ -14,6 +14,9 @@ $__map = [
     'bulk_add_slots'     => 'api_normalserve.php',
     'delete_ns_slot'     => 'api_normalserve.php',
     'clean_normal_serve' => 'api_normalserve.php',
+    'get_group'            => 'api_eventgroup.php',
+    'apply_group_people'   => 'api_eventgroup.php',
+    'save_group_details'   => 'api_eventgroup.php',
 ];
 if (!isset($__map[$__a])) {
     header('Content-Type: application/json');
