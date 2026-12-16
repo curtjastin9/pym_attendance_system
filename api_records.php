@@ -22,6 +22,7 @@ function validDate($d) {
 
 require_once 'security.php';
 require_once 'slotskip_lib.php';
+require_once 'eventleaders_lib.php';
 if (!isset($_SESSION['user_id'])) respond(false, 'Your session has expired. Please log in again.');
 ensureExtraSchema($pdo);
 if (empty($_SESSION['excused_ok'])) { ensureExcusedSchema($pdo); $_SESSION['excused_ok'] = 1; }
@@ -164,6 +165,23 @@ switch ($action) {
             }
 
             if ($otherIds) {
+                // Events with "This event has attendees" OFF: only servers and leaders are counted (everyone else is not)
+                $noAtt = [];
+                try {
+                    if ($pdo->query("SHOW COLUMNS FROM `events` LIKE 'has_attendees'")->fetch())
+                        $noAtt = array_flip(array_map('intval', $pdo->query("SELECT id FROM events WHERE has_attendees = 0")->fetchAll(PDO::FETCH_COLUMN)));
+                } catch (Throwable $e) { error_log('records noAtt: ' . $e->getMessage()); }
+                $crew = [];
+                if ($noAtt) {
+                    try {
+                        foreach ($pdo->query("SELECT event_id, member_id FROM event_servers")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
+                        ensureEventLeaderSchema($pdo);
+                        foreach ($pdo->query("SELECT event_id, member_id FROM event_leader_youth")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
+                        foreach ($pdo->query("SELECT l.event_id, y.id AS member_id FROM event_leader_users l
+                            JOIN users u ON u.id = l.user_id
+                            JOIN youth_members y ON LOWER(TRIM(y.full_name)) = LOWER(TRIM(u.full_name))")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
+                    } catch (Throwable $e) { error_log('records crew: ' . $e->getMessage()); }
+                }
                 $ph = implode(',', array_fill(0, count($otherIds), '?'));
                 $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, c.name AS category,
                         (SELECT COUNT(*) FROM event_attendance x WHERE x.event_id = e.id) AS n
@@ -172,11 +190,25 @@ switch ($action) {
                 $st->execute(array_merge($otherIds, [$from, $to]));
                 foreach ($st->fetchAll() as $ev) {
                     if ($ev['event_date'] >= $today && (int)$ev['n'] === 0) continue;
+                    $crewOnly = isset($noAtt[(int)$ev['id']]);
                     foreach ($members as $m) {
+                        if ($crewOnly && empty($crew[(int)$ev['id']][(int)$m['id']])) continue;
                         if (isset($have[$m['id'] . '|' . $ev['category'] . '|' . $ev['event_date'] . '|' . $ev['title']])) continue;
                         $rows[] = ['member_id' => $m['id'], 'date' => $ev['event_date'], 'event' => $ev['title'], 'event_time' => $ev['event_time'],
                                    'category' => $ev['category'], 'member' => $m['full_name'], 'slot' => $m['slot'], 'status' => 'absent', 'time_in' => null, 'reason' => null, 'scholar' => $m['scholar']];
                     }
+                }
+            }
+
+            if ($system) {
+                $cancelled = pymSkipMap($pdo);
+                if ($cancelled) {
+                    $sn = [];
+                    foreach ($pdo->query("SELECT id, name FROM groups_slots")->fetchAll() as $g) $sn[$g['name']] = (int)$g['id'];
+                    $rows = array_values(array_filter($rows, function ($r) use ($cancelled, $sn, $system) {
+                        if ($r['category'] !== $system['name']) return true;
+                        return !isset($sn[$r['event']]) || !array_key_exists($sn[$r['event']] . '|' . substr((string)$r['date'], 0, 10), $cancelled);
+                    }));
                 }
             }
 
