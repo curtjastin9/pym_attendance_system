@@ -351,6 +351,7 @@ async function decorateUsers() {
     const pills = [];
     if (r) {
       if (r.role === 'secretariat') pills.push('<span class="status-pill role-secretariat">Secretariat / Admin</span>');
+      if (r.role === 'viewer') pills.push('<span class="status-pill role-viewer">Viewer</span>');
       if (r.slot_name) pills.push(`<span class="status-pill role-leader">Slot Leader · ${escapeHtml(r.slot_name)}</span>`);
       if (r.position_name) pills.push(`<span class="status-pill active">COY · ${escapeHtml(r.position_name)}</span>`);
       if (r.committee_name) pills.push(`<span class="status-pill role-committee">Committee · ${escapeHtml(r.committee_name)}</span>`);

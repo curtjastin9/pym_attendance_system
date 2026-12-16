@@ -42,7 +42,7 @@
       const all = await users();
       const items = all.filter(u => !sel.has(String(u.id)) && (!q || u.full_name.toLowerCase().includes(q))).slice(0, 40);
       list.innerHTML = items.length
-        ? items.map(u => `<div class="srv-opt" data-id="${u.id}" data-name="${E(u.full_name)}">${E(u.full_name)}<small style="color:var(--text-soft);margin-left:6px">${u.role === 'secretariat' ? 'Secretariat' : 'Leader'}</small></div>`).join('')
+        ? items.map(u => `<div class="srv-opt" data-id="${u.id}" data-name="${E(u.full_name)}">${E(u.full_name)}<small style="color:var(--text-soft);margin-left:6px">${u.role === 'secretariat' ? 'Secretariat' : u.role === 'viewer' ? 'Viewer' : 'Leader'}</small></div>`).join('')
         : '<div class="srv-none">No match</div>';
       list.classList.remove('hidden');
     };

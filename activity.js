@@ -18,7 +18,7 @@
     if (!res.success) { tb.innerHTML = `<tr><td colspan="5" class="empty-msg">${escapeHtml(res.message)}</td></tr>`; return; }
     tb.innerHTML = res.data.length ? res.data.map(r => `<tr>
       <td>${when(r.created_at)}</td>
-      <td>${escapeHtml(r.user_name || '—')}<br><small style="color:var(--text-soft)">${r.role === 'secretariat' ? 'Secretariat' : r.role ? 'Slot Leader' : ''}</small></td>
+      <td>${escapeHtml(r.user_name || '—')}<br><small style="color:var(--text-soft)">${r.role ? pymRoleLabel(r.role) : ''}</small></td>
       <td><span class="act-tag ${tagCls(r.action)}">${escapeHtml(r.action.replace(/_/g, ' '))}</span></td>
       <td>${escapeHtml(r.target || '—')}</td>
       <td class="act-det">${escapeHtml(r.details || '')}</td></tr>`).join('') : '<tr><td colspan="5" class="empty-msg">No activity recorded yet.</td></tr>';

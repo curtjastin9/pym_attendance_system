@@ -192,6 +192,27 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+/* ---- VIEWER role: can read everything, cannot change anything ----
+ * Read requests run as a read-only "secretariat" (session is NOT saved back); every other API action is refused. */
+(function () {
+    if (($_SESSION['role'] ?? '') !== 'viewer') return;
+    $f = basename($_SERVER['SCRIPT_FILENAME'] ?? '');
+    if (strpos($f, 'api') !== 0) return;
+    $a = (string)($_GET['action'] ?? $_POST['action'] ?? '');
+    $read = '/^(get_[a-z_0-9]+|list|get|users|options|find_event|locked_ids|check_session|admin_accounts|list_skips)$/';
+    $self = '/^(login|logout|change_password|my_account|forgot_[a-z_]+|email_change_[a-z_]+)$/';
+    if (preg_match($read, $a)) {
+        $_SESSION['role'] = 'secretariat';
+        $_SESSION['viewer_mode'] = 1;
+        if (session_status() === PHP_SESSION_ACTIVE) session_abort();   // never persist the temporary role
+        return;
+    }
+    if (preg_match($self, $a)) return;
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'View-only account: you cannot make changes.', 'data' => null]);
+    exit;
+})();
+
 /* ---- Account features ----
  * 1) Old one-step self-registration is closed (registration now needs the emailed code).
  * 2) The Admin "Manage User Accounts" script is added to the dashboard page.

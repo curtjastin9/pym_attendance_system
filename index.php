@@ -920,6 +920,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
             <label>Role</label>
             <select name="role">
               <option value="leader">Slot Leader</option>
+              <option value="viewer">Viewer (view &amp; download only)</option>
               <option value="secretariat">Secretariat</option>
             </select>
           </div>
@@ -997,5 +998,6 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="attendees.js?v=2"></script>
 <script src="slotskip.js?v=1"></script>
 <script src="attclear.js?v=1"></script>
+<script src="viewer.js?v=1"></script>
 </body>
 </html>

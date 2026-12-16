@@ -182,6 +182,7 @@ function initAuthPage() {
    DASHBOARD APP
    ============================================================ */
 let CURRENT_USER = null;
+function pymRoleLabel(role, viewer) { return viewer || role === 'viewer' ? 'Viewer' : role === 'secretariat' ? 'Secretariat' : 'Slot Leader'; }
 let ALL_SLOTS = [];
 let ALL_EVENTS = [];
 
@@ -208,11 +209,11 @@ async function loadSession() {
   CURRENT_USER = res.data;
 
   document.getElementById('sidebarUserName').textContent = CURRENT_USER.full_name;
-  document.getElementById('sidebarUserRole').textContent = CURRENT_USER.role === 'secretariat' ? 'Secretariat' : 'Slot Leader';
+  document.getElementById('sidebarUserRole').textContent = pymRoleLabel(CURRENT_USER.role, CURRENT_USER.viewer);
 
   document.getElementById('settingsFullName').textContent = CURRENT_USER.full_name;
   document.getElementById('settingsUsername').textContent = CURRENT_USER.username;
-  document.getElementById('settingsRole').textContent = CURRENT_USER.role === 'secretariat' ? 'Secretariat' : 'Slot Leader';
+  document.getElementById('settingsRole').textContent = pymRoleLabel(CURRENT_USER.role, CURRENT_USER.viewer);
 
   if (CURRENT_USER.role !== 'secretariat') {
     document.querySelectorAll('.nav-item.secretariat-only, .nav-section.secretariat-only').forEach(el => el.style.display = 'none');
@@ -1071,7 +1072,7 @@ async function loadUsers() {
       <tr>
         <td>${escapeHtml(u.full_name)}</td>
         <td>${escapeHtml(u.username)}</td>
-        <td><span class="status-pill role-${escapeHtml(u.role)}">${u.role === 'secretariat' ? 'Secretariat' : 'Slot Leader'}</span></td>
+        <td><span class="status-pill role-${escapeHtml(u.role)}">${pymRoleLabel(u.role)}</span></td>
         <td>${formatDate(u.created_at.substring(0, 10))}</td>
         <td>
           <button class="table-btn approve-btn" data-id="${u.id}" style="color:var(--green)" title="Approve"><i class="fas fa-check"></i></button>
@@ -1100,7 +1101,7 @@ async function loadUsers() {
     <tr>
       <td>${escapeHtml(u.full_name)}</td>
       <td>${escapeHtml(u.username)}</td>
-      <td><span class="status-pill role-${escapeHtml(u.role)}">${u.role === 'secretariat' ? 'Secretariat' : 'Slot Leader'}</span></td>
+      <td><span class="status-pill role-${escapeHtml(u.role)}">${pymRoleLabel(u.role)}</span></td>
       <td><span class="status-pill ${escapeHtml(u.status)}">${u.status}</span></td>
       <td>${formatDate(u.created_at.substring(0, 10))}</td>
       <td>

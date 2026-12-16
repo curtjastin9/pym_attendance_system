@@ -75,7 +75,17 @@ function currentUser() {
         'username'  => $_SESSION['username'],
         'full_name' => $_SESSION['full_name'],
         'role'      => $_SESSION['role'],
+        'viewer'    => !empty($_SESSION['viewer_mode']),
     ];
+}
+
+/** Lets the users.role column hold 'viewer' (older databases use an ENUM of secretariat/leader). */
+function pymEnsureRoleColumn($pdo) {
+    try {
+        $c = $pdo->query("SHOW COLUMNS FROM `users` LIKE 'role'")->fetch();
+        if ($c && stripos((string)$c['Type'], 'enum(') === 0 && stripos((string)$c['Type'], "'viewer'") === false)
+            $pdo->exec("ALTER TABLE `users` MODIFY `role` VARCHAR(20) NOT NULL DEFAULT 'leader'");
+    } catch (Throwable $e) { error_log('role column: ' . $e->getMessage()); }
 }
 
 function requireLogin() {
@@ -912,6 +922,8 @@ switch ($action) {
         $username  = trim($input['username'] ?? '');
         $password  = $input['password'] ?? '';
         $role      = $input['role'] ?? 'leader';
+        if (!in_array($role, ['leader', 'secretariat', 'viewer'], true)) $role = 'leader';
+        if ($role === 'viewer') pymEnsureRoleColumn($pdo);
         $status    = $input['status'] ?? 'approved';
         $slot_id   = $input['slot_id'] ?? null;
         if ($slot_id === '' || $slot_id === 'null') $slot_id = null;

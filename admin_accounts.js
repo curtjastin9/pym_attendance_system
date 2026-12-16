@@ -66,7 +66,7 @@
         <td>${escapeHtml(u.full_name)}</td>
         <td>${escapeHtml(u.username)}</td>
         <td>${u.email ? `<span class="acc-mail">${escapeHtml(u.email)}</span>` : '<span class="acc-none">No email</span>'}</td>
-        <td><span class="status-pill role-${escapeHtml(u.role)}">${u.role === 'secretariat' ? 'Secretariat' : 'Slot Leader'}</span></td>
+        <td><span class="status-pill role-${escapeHtml(u.role)}">${pymRoleLabel(u.role)}</span></td>
         <td><span class="status-pill ${escapeHtml(u.status)}">${escapeHtml(u.status)}</span></td>
         <td>
           <button class="table-btn edit-btn" data-act="pw" data-id="${u.id}" title="Set new password"><i class="fas fa-key"></i></button>
