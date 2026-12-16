@@ -16,6 +16,7 @@ if (!isset($_SESSION['user_id'])) {
   <link rel="stylesheet" href="style.css"/>
   <link rel="stylesheet" href="mobile.css"/>
   <link rel="stylesheet" href="recordsui.css?v=1"/>
+  <link rel="stylesheet" href="polish.css?v=1"/>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
 <style>
@@ -987,7 +988,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="export.js?v=5"></script>
 <script src="records.js?v=7"></script>
 <script src="analytics.js?v=7"></script>
-<script src="reports.js?v=1"></script>
+<script src="reports.js?v=3"></script>
 <script src="excused.js"></script>
 <script src="mobile.js"></script>
 <script src="activity.js"></script>
