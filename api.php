@@ -13,6 +13,7 @@ if (!is_array($input)) $input = [];
 
 require_once 'security.php';
 require_once 'eventleaders_lib.php';
+require_once 'slotskip_lib.php';
 ensureSecuritySchema($pdo);
 ensureExtraSchema($pdo);
 ensureEventServerSchema($pdo);
@@ -561,6 +562,8 @@ switch ($action) {
 
         $dateDow = (int)date('w', strtotime($date));
         if ((int)$slot['dow'] !== $dateDow) respond(false, 'This slot is not scheduled on the selected date.');
+        $skipWhy = pymSkipReason($pdo, $slot_id, $date);
+        if ($skipWhy !== null) respond(false, 'This time slot is cancelled on this date: ' . $skipWhy);
 
         // Leaders can only access their own assigned slot
         $leaderSlotId = getLeaderSlotId($pdo);
@@ -685,6 +688,7 @@ switch ($action) {
             foreach ($daySlots as $slot) {
                 // Leaders only see their assigned slot
                 if ($leaderSlotId !== null && (int)$slot['id'] !== (int)$leaderSlotId) continue;
+                if (pymSkipReason($pdo, $slot['id'], $dateStr) !== null) continue; // cancelled for this date
 
                 $present = $pm[$slot['id'] . '|' . $dateStr] ?? 0;
                 $total = 0;
@@ -732,6 +736,7 @@ switch ($action) {
             $slots = array_values(array_filter($slots, fn($s) => (int)$s['id'] === (int)$leaderSlotId));
         }
 
+        $slots = array_values(array_filter($slots, fn($s) => pymSkipReason($pdo, $s['id'], $date) === null));
         $out = array_map(fn($s) => ['id'=>$s['id'],'title'=>$s['name'],'event_time'=>$s['slot_time'],'type'=>'mass'], $slots);
         respond(true, '', $out);
     }
@@ -757,7 +762,7 @@ switch ($action) {
         for ($ts = $startTs; $ts <= $endTs; $ts += 86400) {
             $dow = (int)date('w', $ts); $dateStr = date('Y-m-d', $ts);
             foreach ($allSlots as $s) {
-                if ((int)$s['dow'] === $dow) $services[] = ['slot_id'=>$s['id'],'date'=>$dateStr,'name'=>$s['name'],'time'=>$s['slot_time']];
+                if ((int)$s['dow'] === $dow && pymSkipReason($pdo, $s['id'], $dateStr) === null) $services[] = ['slot_id'=>$s['id'],'date'=>$dateStr,'name'=>$s['name'],'time'=>$s['slot_time']];
             }
         }
 
@@ -811,6 +816,7 @@ switch ($action) {
                 $d = date('Y-m-d', $ts); $dow = (int)date('w', $ts);
                 foreach ($slots as $sl) {
                     if ((int)$sl['dow'] !== $dow || empty($mc[(int)$sl['id']])) continue;
+                    if (pymSkipReason($pdo, $sl['id'], $d) !== null) continue;
                     if (strtotime($d . ' ' . $sl['slot_time']) + 7200 > time()) continue;
                     if (isset($sub[$sl['id'] . '|' . $d])) continue;
                     $ns[] = ['slot_id' => (int)$sl['id'], 'name' => $sl['name'], 'date' => $d];

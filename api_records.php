@@ -21,6 +21,7 @@ function validDate($d) {
 }
 
 require_once 'security.php';
+require_once 'slotskip_lib.php';
 if (!isset($_SESSION['user_id'])) respond(false, 'Your session has expired. Please log in again.');
 ensureExtraSchema($pdo);
 if (empty($_SESSION['excused_ok'])) { ensureExcusedSchema($pdo); $_SESSION['excused_ok'] = 1; }
@@ -147,6 +148,7 @@ switch ($action) {
                         $dow = (int)$d->format('w');
                         foreach ($slots as $sl) {
                             if ((int)$sl['dow'] !== $dow) continue;
+                            if (pymSkipReason($pdo, $sl['id'], $ds) !== null) continue;
                             if ($LS !== null && (int)$sl['id'] !== (int)$LS) continue;
                             if ($ds >= $today && !isset($taken[$sl['id'] . '|' . $ds])) continue; // future/today not yet recorded
                             foreach ($members as $m) {

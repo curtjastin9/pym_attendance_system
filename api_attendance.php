@@ -5,6 +5,7 @@ require_once 'config.php';
 require_once 'security.php';
 require_once 'eventleaders_lib.php';
 require_once 'attendance_schema.php';
+require_once 'slotskip_lib.php';
 
 $action = $_GET['action'] ?? '';
 $input  = json_decode(file_get_contents('php://input'), true);
@@ -60,6 +61,8 @@ function checkSlotAccess($pdo, $slot_id, $date) {
     $slot = $s->fetch();
     if (!$slot) respond(false, 'Invalid slot.');
     if ((int)$slot['dow'] !== (int)date('w', strtotime($date))) respond(false, 'This slot is not scheduled on the selected date.');
+    $skipWhy = pymSkipReason($pdo, $slot_id, $date);
+    if ($skipWhy !== null) respond(false, 'This time slot is cancelled on this date: ' . $skipWhy);
     $mine = leaderSlotId($pdo);
     if ($mine !== null && (int)$mine !== (int)$slot_id) respond(false, 'You do not have access to mark attendance for this slot.');
     return $slot;

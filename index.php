@@ -994,5 +994,6 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="adminevents.js?v=2"></script>
 <script src="events_group.js?v=2"></script>
 <script src="attendees.js?v=2"></script>
+<script src="slotskip.js?v=1"></script>
 </body>
 </html>

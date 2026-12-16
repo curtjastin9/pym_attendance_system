@@ -22,6 +22,9 @@ $__map = [
     'set_att_flag'         => 'api_attendees.php',
     'get_event_roles'      => 'api_attendees.php',
     'get_event_search'     => 'api_attendees.php',
+    'list_skips'           => 'api_slotskip.php',
+    'add_skip'             => 'api_slotskip.php',
+    'delete_skip'          => 'api_slotskip.php',
 ];
 if (!isset($__map[$__a])) {
     header('Content-Type: application/json');
