@@ -50,7 +50,7 @@
     const ns = res.data.not_submitted || [], f = res.data.followup || [];
     box.innerHTML = ns.length ? `<div class="x-warn"><div class="x-warn-h"><i class="fas fa-triangle-exclamation"></i> Attendance not submitted <b>${ns.length}</b></div>
       <div class="x-warn-b">${ns.map(n => `<span class="x-chip">${escapeHtml(n.name)} · ${formatDate(n.date)}</span>`).join('')}</div>
-      <small>Open Attendance and press Save for each session, even if everyone was absent.</small></div>` : '';
+      <small>Open Attendance, mark each session and press Save. If nobody came, press Mark All Absent first.</small></div>` : '';
     fu.classList.remove('hidden');
     fu.innerHTML = `<div class="card-header"><div><h3><i class="fas fa-phone-volume" style="color:var(--amber);margin-right:8px"></i>Follow-up needed</h3>
       <p class="card-sub">Members who missed 3 or more services in a row</p></div></div>` +

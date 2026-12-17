@@ -169,10 +169,21 @@ function attMarkAll(tbody, s) {
   });
 }
 
+/* ---------- Save only when something changed (no empty sessions = less data) ---------- */
+const ATT_NO_CHANGE = 'Nothing was changed, so nothing was saved.\n\nMark at least one member first. If nobody came, press "Mark All Absent" and then Save.';
+function attSnapshot(tbody) {
+  return JSON.stringify(Array.from(tbody.querySelectorAll('tr[data-member-id]')).map(row => [
+    row.dataset.memberId, row.dataset.status || '',
+    row.querySelector('input[type="time"]').value, row.querySelector('.att-reason').value.trim()
+  ]));
+}
+function attUnchanged(tbody) { return tbody.attOriginal === attSnapshot(tbody); }
+
 /* ---------- Overrides of app.js functions ---------- */
 async function loadAttendanceTable(slotId, date) {
   const tbody = document.getElementById('attendanceTableBody');
   attEnsureReasonHeader(tbody);
+  tbody.attOriginal = null;
   tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">Loading...</td></tr>';
   const res = await attApi('get_slot_attendance', { slot_id: slotId, date: date || CURRENT_ATT_DATE });
   if (!res.success) { tbody.innerHTML = `<tr><td colspan="5" class="empty-msg">${escapeHtml(res.message)}</td></tr>`; return; }
@@ -183,6 +194,7 @@ async function loadAttendanceTable(slotId, date) {
     return;
   }
   tbody.innerHTML = res.data.map(attRowHtml).join('');
+  tbody.attOriginal = attSnapshot(tbody);
 }
 
 async function openEventAttendance(eventId) {
@@ -192,6 +204,7 @@ async function openEventAttendance(eventId) {
   const panel = document.getElementById('eventAttPanel');
   const tbody = document.getElementById('evAttTableBody');
   attEnsureReasonHeader(tbody);
+  tbody.attOriginal = null;
   panel.classList.remove('hidden');
   document.getElementById('evAttTitle').textContent = info.ev.title;
   document.getElementById('evAttSub').textContent = info.cat + ' · ' + formatDate(info.ev.event_date) + (info.ev.event_time ? ' · ' + formatTime(info.ev.event_time) : '');
@@ -202,6 +215,7 @@ async function openEventAttendance(eventId) {
   if (!res.success) { tbody.innerHTML = `<tr><td colspan="5" class="empty-msg">${escapeHtml(res.message)}</td></tr>`; return; }
   if (!res.data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No active youth members found.</td></tr>'; return; }
   tbody.innerHTML = attEventRowsHtml(res.data);
+  tbody.attOriginal = attSnapshot(tbody);
 }
 
 /* Servers first, attendees below (only when the event has servers) */
@@ -250,6 +264,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const slotId = document.getElementById('attendanceEventSelect').value;
     if (!slotId) { alert('Please select a service time first.'); return; }
     if (!CURRENT_ATT_DATE) { alert('No date selected.'); return; }
+    if (attUnchanged(slotBody)) { alert(ATT_NO_CHANGE); return; }
     const records = attCollect(slotBody);
     if (!records) return;
     const btn = document.getElementById('saveAttendanceBtn');
@@ -257,11 +272,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const res = await attApi('save_slot_attendance', { slot_id: slotId, date: CURRENT_ATT_DATE, records });
     btn.disabled = false;
     alert(res.message);
-    if (res.success) { loadCalendar(); loadDashboardStats(); }
+    if (res.success) { slotBody.attOriginal = attSnapshot(slotBody); loadCalendar(); loadDashboardStats(); }
   });
 
   swap('saveEventAttendanceBtn', async () => {
     if (!CURRENT_EVENT_ID) { alert('No event selected.'); return; }
+    if (attUnchanged(evBody)) { alert(ATT_NO_CHANGE); return; }
     const records = attCollect(evBody);
     if (!records) return;
     const btn = document.getElementById('saveEventAttendanceBtn');
@@ -269,6 +285,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const res = await attApi('save_event_att', { event_id: CURRENT_EVENT_ID, records });
     btn.disabled = false;
     alert(res.message);
-    if (res.success) loadCalendar();
+    if (res.success) { evBody.attOriginal = attSnapshot(evBody); loadCalendar(); }
   });
 });
