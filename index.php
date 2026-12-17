@@ -92,6 +92,16 @@ if (!isset($_SESSION['user_id'])) {
     <a href="#" class="nav-item secretariat-only" data-page="users">
       <i class="fas fa-user-cog"></i><span>Users & Roles</span>
     </a>
+    <div class="nav-section secretariat-only">Backup</div>
+    <a href="#" class="nav-item secretariat-only" data-page="backup-manual">
+      <i class="fas fa-download"></i><span>Manual Backup</span>
+    </a>
+    <a href="#" class="nav-item secretariat-only" data-page="backup-auto">
+      <i class="fas fa-cloud-arrow-up"></i><span>Auto Backup</span>
+    </a>
+    <a href="#" class="nav-item secretariat-only" data-page="backup-load">
+      <i class="fas fa-upload"></i><span>Load Backup</span>
+    </a>
     <div class="nav-section">Account</div>
     <a href="#" class="nav-item" data-page="settings">
       <i class="fas fa-cog"></i><span>Settings</span>
@@ -951,6 +961,10 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
   </div>
 
   <!-- PAGE: SETTINGS -->
+  <div class="page" id="page-backup-manual"></div>
+  <div class="page" id="page-backup-auto"></div>
+  <div class="page" id="page-backup-load"></div>
+
   <div class="page" id="page-settings">
     <div class="card">
       <div class="card-header">
@@ -1000,5 +1014,6 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="slotskip.js?v=1"></script>
 <script src="attclear.js?v=1"></script>
 <script src="viewer.js?v=1"></script>
+<script src="backup.js?v=1"></script>
 </body>
 </html>
