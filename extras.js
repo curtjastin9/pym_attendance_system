@@ -184,7 +184,7 @@
         t = setTimeout(async () => {
           const sid = $('attendanceEventSelect').value;
           if (!sid) { alert('Please select a service time first.'); return; }
-          const r = await attApi('search_members', { slot_id: sid, q });
+          const r = await attApi('search_members', { slot_id: sid, q, date: CURRENT_ATT_DATE });
           list.innerHTML = r.success && r.data.length
             ? r.data.map(m => `<div class="vis-opt" data-id="${m.id}" data-name="${escapeHtml(m.full_name)}" data-slot="${escapeHtml(m.slot_name || '')}">${escapeHtml(m.full_name)}<small>${escapeHtml(m.slot_name || 'No slot')}</small></div>`).join('')
             : '<div class="vis-opt" style="color:var(--text-faint);cursor:default">No match</div>';

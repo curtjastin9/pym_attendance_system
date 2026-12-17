@@ -116,14 +116,28 @@ switch ($action) {
     case 'search_members': {
         $slot_id = (int)($input['slot_id'] ?? 0);
         $q = trim((string)($input['q'] ?? ''));
+        $date = (string)($input['date'] ?? '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strtotime($date) === false) $date = date('Y-m-d');
         if (!$slot_id) respond(false, 'Please select a service time first.');
         $mine = leaderSlotId($pdo);
         if ($mine !== null && (int)$mine !== $slot_id) respond(false, 'You do not have access to this slot.');
         $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
-        $s = $pdo->prepare("SELECT y.id, y.full_name, g.name AS slot_name FROM youth_members y LEFT JOIN groups_slots g ON g.id = y.slot_id
-            WHERE y.status = 'active' AND (y.slot_id IS NULL OR y.slot_id <> ?) AND y.full_name LIKE ? ORDER BY y.full_name ASC LIMIT 40");
-        $s->execute([$slot_id, $like]);
-        respond(true, '', $s->fetchAll());
+        // A volunteer is anyone who was NOT part of this slot ON THE SELECTED DATE
+        // (uses the slot history, so someone moved here recently can still be added on earlier dates).
+        $s = $pdo->prepare("SELECT y.id, y.full_name, y.slot_id, g.name AS slot_name FROM youth_members y LEFT JOIN groups_slots g ON g.id = y.slot_id
+            WHERE y.status = 'active' AND y.full_name LIKE ? ORDER BY y.full_name ASC LIMIT 400");
+        $s->execute([$like]);
+        $hist = pymSlotHistory($pdo);
+        $LSM = pymLeaderSlotMap($pdo);
+        $out = [];
+        foreach ($s->fetchAll() as $m) {
+            $mid = (int)$m['id'];
+            $home = (int)pymSlotOn($hist, $m, $date) === $slot_id || (($LSM[$mid] ?? 0) === $slot_id);
+            if ($home) continue;
+            $out[] = ['id' => $mid, 'full_name' => $m['full_name'], 'slot_name' => $m['slot_name']];
+            if (count($out) >= 40) break;
+        }
+        respond(true, '', $out);
     }
 
     case 'save_slot_attendance': {
