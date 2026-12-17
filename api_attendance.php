@@ -140,6 +140,30 @@ switch ($action) {
         respond(true, '', $out);
     }
 
+    case 'remove_volunteer': {
+        $slot_id = (int)($input['slot_id'] ?? 0);
+        $date    = $input['date'] ?? '';
+        $mid     = (int)($input['member_id'] ?? 0);
+        checkSlotAccess($pdo, $slot_id, $date);
+        if (!$mid) respond(false, 'Invalid member.');
+        $chk = $pdo->prepare("SELECT id, full_name, slot_id FROM youth_members WHERE id = ?");
+        $chk->execute([$mid]);
+        $m = $chk->fetch();
+        if (!$m) respond(false, 'Member not found.');
+        $hist = pymSlotHistory($pdo);
+        $LSM = pymLeaderSlotMap($pdo);
+        $home = (int)pymSlotOn($hist, $m, $date) === $slot_id || (($LSM[$mid] ?? 0) === $slot_id);
+        if ($home) respond(false, $m['full_name'] . ' belongs to this slot, not a volunteer. Mark them Absent instead.');
+        // only THIS slot on THIS date: the member's own slot and other dates are untouched
+        $del = $pdo->prepare("DELETE FROM attendance WHERE member_id = ? AND slot_id = ? AND att_date = ?");
+        $del->execute([$mid, $slot_id, $date]);
+        if ($del->rowCount() > 0) {
+            $sn = $pdo->prepare("SELECT name FROM groups_slots WHERE id = ?"); $sn->execute([$slot_id]);
+            logActivity($pdo, 'attendance', ($sn->fetchColumn() ?: 'Slot') . ' · ' . $date, $m['full_name'] . ' (volunteer) removed from this service');
+        }
+        respond(true, 'Volunteer removed.');
+    }
+
     case 'save_slot_attendance': {
         $slot_id = (int)($input['slot_id'] ?? 0);
         $date    = $input['date'] ?? '';

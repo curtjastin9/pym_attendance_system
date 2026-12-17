@@ -20,6 +20,12 @@
   .att-tag{font-size:10.5px;font-weight:700;border-radius:99px;padding:2px 8px;display:inline-block;margin-top:3px}
   .att-tag.vis{background:var(--violet-pale);color:var(--violet)}
   .att-tag.else{background:var(--amber-pale);color:var(--amber)}
+  .att-vol-x{display:inline-flex;align-items:center;gap:5px;margin:3px 0 0 6px;padding:2px 9px 2px 7px;border:1px solid #FECACA;background:#FEF2F2;color:#DC2626;font:inherit;font-size:10.5px;font-weight:700;border-radius:99px;cursor:pointer;vertical-align:top;line-height:1.5;transition:background .15s,color .15s,border-color .15s,transform .1s}
+  .att-vol-x i{font-size:9px}
+  .att-vol-x:hover{background:#DC2626;border-color:#DC2626;color:#fff}
+  .att-vol-x:active{transform:scale(.94)}
+  .att-vol-x:disabled{opacity:.55;cursor:wait}
+  tr.vol-leaving{opacity:0;transform:translateX(14px);transition:opacity .25s,transform .25s}
   .vis-box{margin:0 0 14px}
   .vis-search{position:relative;max-width:420px}
   .vis-search i{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-faint);font-size:12px}
@@ -101,7 +107,7 @@
     const vis = Number(m.visitor) === 1 || m.visitor === true;
     const tv = m.time_in ? m.time_in.substring(0, 5) : '';
     const seg = ST.map(x => `<button type="button" data-s="${x}" class="${x === s ? 'active' : ''}">${x.charAt(0).toUpperCase() + x.slice(1)}</button>`).join('');
-    const tag = vis ? `<br><span class="att-tag vis">Volunteer · from ${escapeHtml(m.slot_name || 'no slot')}</span>`
+    const tag = vis ? `<br><span class="att-tag vis">Volunteer · from ${escapeHtml(m.slot_name || 'no slot')}</span><button type="button" class="att-vol-x" title="Remove this volunteer from this service" aria-label="Remove volunteer"><i class="fas fa-xmark"></i> Remove</button>`
       : (m.elsewhere ? `<br><span class="att-tag else">Attended ${escapeHtml(m.elsewhere)}</span>` : '');
     return `<tr data-member-id="${m.member_id}" data-status="${s}" data-name="${escapeHtml(m.full_name)}" data-visitor="${vis ? 1 : 0}">
       <td>${escapeHtml(m.full_name)}${tag}</td>
@@ -167,6 +173,27 @@
     const em = tb.querySelector('td.empty-msg'); if (em) em.closest('tr').remove();
     tb.insertAdjacentHTML('beforeend', attRowHtml({ member_id: m.id, full_name: m.full_name, slot_name: m.slot_name, status: 'present', time_in: NOW(), visitor: 1 }));
   }
+
+  /* ---------- Remove a volunteer from THIS slot + date only ---------- */
+  document.addEventListener('click', async ev => {
+    const btn = ev.target.closest('.att-vol-x');
+    if (!btn) return;
+    const row = btn.closest('tr[data-member-id]');
+    if (!row) return;
+    const sid = $('attendanceEventSelect').value;
+    if (!sid || !CURRENT_ATT_DATE) { alert('Please select a service time first.'); return; }
+    if (!confirm('Remove ' + row.dataset.name + ' as a volunteer?\n\nTheir attendance for this service (' + formatDate(CURRENT_ATT_DATE) + ') will be deleted. Their own slot is not affected.')) return;
+    btn.disabled = true;
+    const r = await attApi('remove_volunteer', { slot_id: sid, date: CURRENT_ATT_DATE, member_id: row.dataset.memberId });
+    if (!r.success) { btn.disabled = false; alert(r.message); return; }
+    const tb = row.parentElement;
+    row.classList.add('vol-leaving');
+    setTimeout(() => {
+      row.remove();
+      if (tb && !tb.querySelector('tr[data-member-id]')) tb.innerHTML = '<tr><td colspan="5" class="empty-msg">No active youth members found in this slot.</td></tr>';
+      if (tb) tb.attOriginal = attSnapshot(tb);   // list now matches the saved data: no "unsaved changes" warning
+    }, 250);
+  });
 
   /* ---------- Wiring ---------- */
   document.addEventListener('DOMContentLoaded', () => {
