@@ -129,6 +129,44 @@ function getLeaderSlotId($pdo) {
     return -1;
 }
 
+function pymEnsureDismissed($pdo) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `attendance_dismissed` (
+        `slot_id` int(11) NOT NULL,
+        `att_date` date NOT NULL,
+        PRIMARY KEY (`slot_id`,`att_date`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+/** Past sessions (last 14 days) with no saved attendance that were not cleared. $leaderSlotId null = all slots. */
+function pymNotSubmitted($pdo, $leaderSlotId) {
+    $slots = $pdo->query("SELECT id, name, dow, slot_time FROM groups_slots")->fetchAll();
+    if ($leaderSlotId !== null) $slots = array_values(array_filter($slots, fn($s) => (int)$s['id'] === (int)$leaderSlotId));
+    $mc = [];
+    foreach ($pdo->query("SELECT slot_id, COUNT(*) c FROM youth_members WHERE status='active' AND slot_id IS NOT NULL GROUP BY slot_id")->fetchAll() as $r) $mc[(int)$r['slot_id']] = (int)$r['c'];
+    $today = date('Y-m-d');
+    $from = max(CAL_START, date('Y-m-d', strtotime('-13 day')));
+    $ns = [];
+    if ($from > $today) return $ns;
+    $sub = pymRecordedSessions($pdo, $from, $today);
+    $cleared = [];
+    try {
+        pymEnsureDismissed($pdo);
+        foreach ($pdo->query("SELECT slot_id, att_date FROM attendance_dismissed")->fetchAll() as $r) $cleared[$r['slot_id'] . '|' . $r['att_date']] = true;
+    } catch (Throwable $e) { error_log('dismissed: ' . $e->getMessage()); }
+    for ($ts = strtotime($from); $ts <= strtotime($today); $ts += 86400) {
+        $d = date('Y-m-d', $ts); $dow = (int)date('w', $ts);
+        foreach ($slots as $sl) {
+            if ((int)$sl['dow'] !== $dow || empty($mc[(int)$sl['id']])) continue;
+            if (pymSkipReason($pdo, $sl['id'], $d) !== null) continue;
+            if (strtotime($d . ' ' . $sl['slot_time']) + 7200 > time()) continue;
+            $k = $sl['id'] . '|' . $d;
+            if (isset($sub[$k]) || isset($cleared[$k])) continue;
+            $ns[] = ['slot_id' => (int)$sl['id'], 'name' => $sl['name'], 'date' => $d];
+        }
+    }
+    usort($ns, fn($a, $b) => strcmp($b['date'], $a['date']));
+    return $ns;
+}
+
 switch ($action) {
 
     case 'login': {
@@ -799,32 +837,29 @@ switch ($action) {
         respond(true, '', ['events'=>$eventRows,'members'=>$memberRows]);
     }
 
+    // "Clear All" on the reminder box: hides the reminders only, no attendance is touched.
+    // Secretariat clears everything; a slot leader clears only their own slot.
+    case 'dismiss_alerts': {
+        requireLogin();
+        $list = pymNotSubmitted($pdo, getLeaderSlotId($pdo));
+        if (!$list) respond(true, 'There is nothing to clear.');
+        pymEnsureDismissed($pdo);
+        $pdo->prepare("DELETE FROM attendance_dismissed WHERE att_date < ?")->execute([date('Y-m-d', strtotime('-20 day'))]);
+        $ins = $pdo->prepare("INSERT INTO attendance_dismissed (slot_id, att_date) VALUES (?, ?)");
+        foreach ($list as $n) $ins->execute([$n['slot_id'], $n['date']]);
+        logActivity($pdo, 'attendance', 'Reminders cleared', count($list) . ' "not submitted" reminder(s) cleared');
+        respond(true, count($list) . ' reminder(s) cleared.');
+    }
+
     case 'get_alerts': {
         requireLogin();
         $leaderSlotId = getLeaderSlotId($pdo);
         $today = date('Y-m-d');
         $slots = $pdo->query("SELECT id, name, dow, slot_time FROM groups_slots")->fetchAll();
         if ($leaderSlotId !== null) $slots = array_values(array_filter($slots, fn($s) => (int)$s['id'] === (int)$leaderSlotId));
-        $mc = [];
-        foreach ($pdo->query("SELECT slot_id, COUNT(*) c FROM youth_members WHERE status='active' AND slot_id IS NOT NULL GROUP BY slot_id")->fetchAll() as $r) $mc[(int)$r['slot_id']] = (int)$r['c'];
 
-        // 1) Sessions that already happened but were never submitted
-        $ns = [];
-        $from = max(CAL_START, date('Y-m-d', strtotime('-13 day')));
-        if ($from <= $today) {
-            $sub = pymRecordedSessions($pdo, $from, $today);
-            for ($ts = strtotime($from); $ts <= strtotime($today); $ts += 86400) {
-                $d = date('Y-m-d', $ts); $dow = (int)date('w', $ts);
-                foreach ($slots as $sl) {
-                    if ((int)$sl['dow'] !== $dow || empty($mc[(int)$sl['id']])) continue;
-                    if (pymSkipReason($pdo, $sl['id'], $d) !== null) continue;
-                    if (strtotime($d . ' ' . $sl['slot_time']) + 7200 > time()) continue;
-                    if (isset($sub[$sl['id'] . '|' . $d])) continue;
-                    $ns[] = ['slot_id' => (int)$sl['id'], 'name' => $sl['name'], 'date' => $d];
-                }
-            }
-            usort($ns, fn($a, $b) => strcmp($b['date'], $a['date']));
-        }
+        // 1) Sessions that already happened but were never submitted (and not cleared)
+        $ns = pymNotSubmitted($pdo, $leaderSlotId);
 
         // 2) Members who missed 3+ recorded services in a row
         $min = 3; $out = [];

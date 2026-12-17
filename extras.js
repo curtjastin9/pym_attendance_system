@@ -4,6 +4,10 @@
   .x-warn{background:#FFFBEB;border:1.5px solid #FCD34D;border-left:5px solid var(--amber);border-radius:var(--radius);padding:14px 18px;margin-bottom:18px}
   .x-warn-h{font-size:13.5px;font-weight:800;color:#92400E;display:flex;align-items:center;gap:8px;margin-bottom:8px}
   .x-warn-h b{background:var(--amber);color:#fff;border-radius:99px;padding:1px 9px;font-size:11.5px}
+  .x-clear{margin-left:auto;background:#fff;border:1.5px solid #FCD34D;color:#92400E;font-size:12px;font-weight:700;font-family:inherit;padding:6px 14px;border-radius:99px;cursor:pointer;white-space:nowrap}
+  .x-clear:hover{background:var(--amber);border-color:var(--amber);color:#fff}
+  button.x-chip{font-family:inherit;cursor:pointer;min-height:32px}
+  button.x-chip:hover{background:var(--amber);border-color:var(--amber);color:#fff}
   .x-warn-b{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
   .x-chip{background:#fff;border:1px solid #FCD34D;color:#92400E;font-size:12px;font-weight:700;padding:4px 11px;border-radius:99px}
   .x-warn small{color:#B45309;font-size:11.5px}
@@ -39,6 +43,28 @@
   };
 
   /* ---------- Dashboard: not-submitted alerts + follow-up list ---------- */
+  async function openSession(n) {
+    goToPage('attendance');
+    const ev = $('eventAttPanel'); if (ev) ev.classList.add('hidden');
+    await openAttendancePanel(n.date, String(n.slot_id));
+    // the calendar above may still be loading and push the list down: scroll again when it is ready
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 300));
+      if (!document.querySelector('#calGrid .cal-loading')) break;
+    }
+    $('attendancePanel').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  async function clearAlerts(count, btn) {
+    const all = CURRENT_USER && CURRENT_USER.role === 'secretariat';
+    if (!confirm('Clear ' + (all ? 'all ' : '') + count + ' reminder(s)' + (all ? '' : ' of your time slot') + '?\n\nThis only removes the reminders. No attendance is deleted or changed.')) return;
+    btn.disabled = true;
+    const r = await apiCall('dismiss_alerts');
+    btn.disabled = false;
+    if (!r.success) { alert(r.message); return; }
+    await xAlerts();
+  }
+
   async function xAlerts() {
     const page = $('page-dashboard');
     if (!page) return;
@@ -48,9 +74,12 @@
     const res = await apiCall('get_alerts');
     if (!res.success) { box.innerHTML = ''; fu.classList.add('hidden'); return; }
     const ns = res.data.not_submitted || [], f = res.data.followup || [];
-    box.innerHTML = ns.length ? `<div class="x-warn"><div class="x-warn-h"><i class="fas fa-triangle-exclamation"></i> Attendance not submitted <b>${ns.length}</b></div>
-      <div class="x-warn-b">${ns.map(n => `<span class="x-chip">${escapeHtml(n.name)} · ${formatDate(n.date)}</span>`).join('')}</div>
-      <small>Open Attendance, mark each session and press Save. If nobody came, press Mark All Absent first.</small></div>` : '';
+    box.innerHTML = ns.length ? `<div class="x-warn"><div class="x-warn-h"><i class="fas fa-triangle-exclamation"></i> Attendance not submitted <b>${ns.length}</b><button type="button" class="x-clear"><i class="fas fa-eraser"></i> Clear All</button></div>
+      <div class="x-warn-b">${ns.map((n, i) => `<button type="button" class="x-chip" data-i="${i}" title="Open this session">${escapeHtml(n.name)} · ${formatDate(n.date)}</button>`).join('')}</div>
+      <small>Tap a session to open it, mark it and press Save. If nobody came, press Mark All Absent first.</small></div>` : '';
+    box.querySelectorAll('.x-chip').forEach(b => b.addEventListener('click', () => openSession(ns[Number(b.dataset.i)])));
+    const clr = box.querySelector('.x-clear');
+    if (clr) clr.addEventListener('click', () => clearAlerts(ns.length, clr));
     fu.classList.remove('hidden');
     fu.innerHTML = `<div class="card-header"><div><h3><i class="fas fa-phone-volume" style="color:var(--amber);margin-right:8px"></i>Follow-up needed</h3>
       <p class="card-sub">Members who missed 3 or more services in a row</p></div></div>` +

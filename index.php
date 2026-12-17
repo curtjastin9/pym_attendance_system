@@ -992,7 +992,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="excused.js?v=2"></script>
 <script src="mobile.js"></script>
 <script src="activity.js"></script>
-<script src="extras.js?v=2"></script>
+<script src="extras.js?v=3"></script>
 <script src="servers.js"></script>
 <script src="adminevents.js?v=2"></script>
 <script src="events_group.js?v=2"></script>
