@@ -14,6 +14,7 @@ if (!is_array($input)) $input = [];
 require_once 'security.php';
 require_once 'eventleaders_lib.php';
 require_once 'slotskip_lib.php';
+require_once 'attendance_counts.php';
 ensureSecuritySchema($pdo);
 ensureExtraSchema($pdo);
 ensureEventServerSchema($pdo);
@@ -218,21 +219,19 @@ switch ($action) {
             $todaySlots = array_values(array_filter($todaySlots, fn($s) => (int)$s['id'] === (int)$leaderSlotId));
         }
 
-        $mc = [];
-        foreach ($pdo->query("SELECT slot_id, COUNT(*) c FROM youth_members WHERE status='active' AND slot_id IS NOT NULL GROUP BY slot_id")->fetchAll() as $r) $mc[(int)$r['slot_id']] = (int)$r['c'];
         $att = [];
         $st2 = $pdo->prepare("SELECT slot_id, att_date, status, COUNT(*) c FROM attendance WHERE att_date >= ? GROUP BY slot_id, att_date, status");
         $st2->execute([date('Y-m-d', strtotime('-7 day'))]);
         foreach ($st2->fetchAll() as $r) $att[(int)$r['slot_id']][$r['att_date']][$r['status']] = (int)$r['c'];
         $nowT = date('H:i:s');
+        $slotCtx = pymSlotContext($pdo, date('Y-m-d', strtotime('-7 day')), $today);
 
         $presentToday = 0; $absentToday = 0; $services = [];
         foreach ($todaySlots as $slot) {
             $sid = (int)$slot['id'];
-            $p = $att[$sid][$today]['present'] ?? 0;
-            $x = $att[$sid][$today]['excused'] ?? 0;
-            $m = $mc[$sid] ?? 0;
-            $a = ($nowT >= $slot['slot_time']) ? max(0, $m - $p) : $x;
+            $n = pymSlotCounts($slotCtx, $sid, $today);
+            $p = $n['present']; $m = $n['total'];
+            $a = ($nowT >= $slot['slot_time']) ? $n['absent'] + $n['excused'] : $n['excused'];
             $presentToday += $p; $absentToday += $a;
             $services[] = ['id'=>$slot['id'],'title'=>$slot['name'],'time'=>$slot['slot_time'],'type'=>'mass','present'=>$p,'absent'=>$a,'total'=>$m];
         }
@@ -278,14 +277,13 @@ switch ($action) {
         $slotSummary = [];
         foreach ($slots as $slot) {
             $sid = (int)$slot['id'];
-            $total = $mc[$sid] ?? 0;
             $diff = ((int)date('w') - (int)$slot['dow'] + 7) % 7;
             $recent = date('Y-m-d', strtotime("-$diff day"));
             if ($diff === 0 && $nowT < $slot['slot_time']) $recent = date('Y-m-d', strtotime('-7 day'));
-            $present = $att[$sid][$recent]['present'] ?? 0;
-            $excused = $att[$sid][$recent]['excused'] ?? 0;
-            $pct = $total > 0 ? min(100, round(($present / $total) * 100)) : 0;
-            $slotSummary[] = ['id'=>$slot['id'],'name'=>$slot['name'],'color'=>$slot['color'],'total'=>$total,'present'=>$present,'pct'=>$pct,'date'=>$recent,'excused'=>$excused,'recorded'=>1];
+            $n = pymSlotCounts($slotCtx, $sid, $recent);
+            $present = $n['present']; $excused = $n['excused']; $total = $n['total'];
+            $pct = $total > 0 ? round(($present / $total) * 100) : 0;
+            $slotSummary[] = ['id'=>$slot['id'],'name'=>$slot['name'],'color'=>$slot['color'],'total'=>$total,'present'=>$present,'pct'=>$pct,'date'=>$recent,'excused'=>$excused,'absent'=>$n['absent'],'recorded'=>1];
         }
         $data['slot_summary'] = $slotSummary;
         respond(true, '', $data);
@@ -642,25 +640,20 @@ switch ($action) {
 
         $leaderSlotId = getLeaderSlotId($pdo);
 
-        $pm = [];
-        $pst = $pdo->prepare("SELECT slot_id, att_date, COUNT(*) c FROM attendance WHERE att_date BETWEEN ? AND ? AND status='present' GROUP BY slot_id, att_date");
-        $pst->execute([date('Y-m-d', $firstDay), date('Y-m-t', $firstDay)]);
-        foreach ($pst->fetchAll() as $r) $pm[$r['slot_id'] . '|' . $r['att_date']] = (int)$r['c'];
-        $calHist = pymSlotHistory($pdo);
-        $calMem = $pdo->query("SELECT id, slot_id FROM youth_members WHERE status='active'")->fetchAll();
+        $slotCtx = pymSlotContext($pdo, date('Y-m-d', $firstDay), date('Y-m-t', $firstDay));
 
         $catByDate = [];
         if ($leaderSlotId === null || isCoyOfficer($pdo)) {
             try {
                 $from = date('Y-m-d', $firstDay); $to = date('Y-m-t', $firstDay);
-                $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, e.location, c.name AS category,
-                    (SELECT COUNT(*) FROM event_attendance a WHERE a.event_id = e.id AND a.status='present') AS present
+                $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, e.location, c.name AS category
                     FROM events e JOIN event_categories c ON c.id = e.category_id
                     WHERE e.category_id IS NOT NULL AND e.event_date BETWEEN ? AND ? ORDER BY e.event_time ASC");
                 $st->execute([$from, $to]);
-                $totalActive = (int)$pdo->query("SELECT COUNT(*) FROM youth_members WHERE status='active'")->fetchColumn();
-                foreach ($st->fetchAll() as $ce) {
-                    $catByDate[$ce['event_date']][] = ['id'=>$ce['id'],'kind'=>'event','title'=>$ce['title'],'time'=>$ce['event_time'],'color'=>'#D97706','category'=>$ce['category'],'location'=>$ce['location'],'present'=>(int)$ce['present'],'total'=>$totalActive];
+                $evRows = $st->fetchAll();
+                $counts = pymEventCounts($pdo, array_column($evRows, 'id'));
+                foreach ($evRows as $ce) {
+                    $catByDate[$ce['event_date']][] = ['id'=>$ce['id'],'kind'=>'event','title'=>$ce['title'],'time'=>$ce['event_time'],'color'=>'#D97706','category'=>$ce['category'],'location'=>$ce['location'],'present'=>$counts[(int)$ce['id']]['present'],'total'=>$counts[(int)$ce['id']]['total']];
                 }
             } catch (Throwable $e) { error_log('cal events: ' . $e->getMessage()); }
         } else {
@@ -670,14 +663,14 @@ switch ($action) {
                 if ($mine) {
                     $from = date('Y-m-d', $firstDay); $to = date('Y-m-t', $firstDay);
                     $ph = implode(',', array_fill(0, count($mine), '?'));
-                    $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, e.location, c.name AS category,
-                        (SELECT COUNT(*) FROM event_attendance a WHERE a.event_id = e.id AND a.status='present') AS present
+                    $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, e.location, c.name AS category
                         FROM events e JOIN event_categories c ON c.id = e.category_id
                         WHERE e.category_id IS NOT NULL AND e.id IN ($ph) AND e.event_date BETWEEN ? AND ? ORDER BY e.event_time ASC");
                     $st->execute(array_merge($mine, [$from, $to]));
-                    $totalActive = (int)$pdo->query("SELECT COUNT(*) FROM youth_members WHERE status='active'")->fetchColumn();
-                    foreach ($st->fetchAll() as $ce) {
-                        $catByDate[$ce['event_date']][] = ['id'=>$ce['id'],'kind'=>'event','title'=>$ce['title'],'time'=>$ce['event_time'],'color'=>'#D97706','category'=>$ce['category'],'location'=>$ce['location'],'present'=>(int)$ce['present'],'total'=>$totalActive];
+                    $evRows = $st->fetchAll();
+                $counts = pymEventCounts($pdo, array_column($evRows, 'id'));
+                foreach ($evRows as $ce) {
+                        $catByDate[$ce['event_date']][] = ['id'=>$ce['id'],'kind'=>'event','title'=>$ce['title'],'time'=>$ce['event_time'],'color'=>'#D97706','category'=>$ce['category'],'location'=>$ce['location'],'present'=>$counts[(int)$ce['id']]['present'],'total'=>$counts[(int)$ce['id']]['total']];
                     }
                 }
             } catch (Throwable $e) { error_log('cal leader events: ' . $e->getMessage()); }
@@ -700,11 +693,9 @@ switch ($action) {
                 if ($leaderSlotId !== null && (int)$slot['id'] !== (int)$leaderSlotId) continue;
                 if (pymSkipReason($pdo, $slot['id'], $dateStr) !== null) continue; // cancelled for this date
 
-                $present = $pm[$slot['id'] . '|' . $dateStr] ?? 0;
-                $total = 0;
-                foreach ($calMem as $cm) if ((int)pymSlotOn($calHist, $cm, $dateStr) === (int)$slot['id']) $total++;
+                $n = pymSlotCounts($slotCtx, $slot['id'], $dateStr);
 
-                $slotSummary[] = ['id'=>$slot['id'],'title'=>$slot['name'],'time'=>$slot['slot_time'],'color'=>$slot['color'],'present'=>$present,'total'=>$total];
+                $slotSummary[] = ['id'=>$slot['id'],'title'=>$slot['name'],'time'=>$slot['slot_time'],'color'=>$slot['color'],'present'=>$n['present'],'total'=>$n['total']];
             }
 
             foreach ($catByDate[$dateStr] ?? [] as $ce) $slotSummary[] = $ce;

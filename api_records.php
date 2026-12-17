@@ -22,6 +22,7 @@ function validDate($d) {
 
 require_once 'security.php';
 require_once 'slotskip_lib.php';
+require_once 'attendance_counts.php';
 require_once 'eventleaders_lib.php';
 if (!isset($_SESSION['user_id'])) respond(false, 'Your session has expired. Please log in again.');
 ensureExtraSchema($pdo);
@@ -108,7 +109,7 @@ switch ($action) {
 
             if ($otherIds) {
                 $ph = implode(',', array_fill(0, count($otherIds), '?'));
-                $stmt = $pdo->prepare("SELECT a.member_id, e.event_date AS date, e.title AS event, e.event_time AS event_time, c.name AS category, y.full_name AS member, g.name AS slot, a.status, a.time_in, y.scholar_type AS scholar, a.reason
+                $stmt = $pdo->prepare("SELECT a.member_id, a.event_id, e.event_date AS date, e.title AS event, e.event_time AS event_time, c.name AS category, y.full_name AS member, g.name AS slot, a.status, a.time_in, y.scholar_type AS scholar, a.reason
                     FROM event_attendance a
                     JOIN events e ON e.id = a.event_id
                     JOIN event_categories c ON c.id = e.category_id
@@ -116,7 +117,14 @@ switch ($action) {
                     LEFT JOIN groups_slots g ON g.id = y.slot_id
                     WHERE e.category_id IN ($ph) AND e.event_date BETWEEN ? AND ?$memSql$schSql");
                 $stmt->execute(array_merge($otherIds, [$from, $to]));
-                foreach ($stmt->fetchAll() as $r) $rows[] = $r;
+                // Events without attendees: ignore old "absent" rows of people who were not chosen
+                $noAtt = pymNoAttendeeEvents($pdo);
+                $crew = $noAtt ? pymEventCrew($pdo) : [];
+                foreach ($stmt->fetchAll() as $r) {
+                    $eid = (int)$r['event_id']; unset($r['event_id']);
+                    if (isset($noAtt[$eid]) && empty($crew[$eid][(int)$r['member_id']]) && $r['status'] === 'absent') continue;
+                    $rows[] = $r;
+                }
             }
 
             // ---- Missing records = ABSENT ----
@@ -165,23 +173,7 @@ switch ($action) {
             }
 
             if ($otherIds) {
-                // Events with "This event has attendees" OFF: only servers and leaders are counted (everyone else is not)
-                $noAtt = [];
-                try {
-                    if ($pdo->query("SHOW COLUMNS FROM `events` LIKE 'has_attendees'")->fetch())
-                        $noAtt = array_flip(array_map('intval', $pdo->query("SELECT id FROM events WHERE has_attendees = 0")->fetchAll(PDO::FETCH_COLUMN)));
-                } catch (Throwable $e) { error_log('records noAtt: ' . $e->getMessage()); }
-                $crew = [];
-                if ($noAtt) {
-                    try {
-                        foreach ($pdo->query("SELECT event_id, member_id FROM event_servers")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
-                        ensureEventLeaderSchema($pdo);
-                        foreach ($pdo->query("SELECT event_id, member_id FROM event_leader_youth")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
-                        foreach ($pdo->query("SELECT l.event_id, y.id AS member_id FROM event_leader_users l
-                            JOIN users u ON u.id = l.user_id
-                            JOIN youth_members y ON LOWER(TRIM(y.full_name)) = LOWER(TRIM(u.full_name))")->fetchAll() as $r) $crew[(int)$r['event_id']][(int)$r['member_id']] = true;
-                    } catch (Throwable $e) { error_log('records crew: ' . $e->getMessage()); }
-                }
+                // $noAtt / $crew: events without attendees count only servers and leaders
                 $ph = implode(',', array_fill(0, count($otherIds), '?'));
                 $st = $pdo->prepare("SELECT e.id, e.title, e.event_date, e.event_time, c.name AS category,
                         (SELECT COUNT(*) FROM event_attendance x WHERE x.event_id = e.id) AS n

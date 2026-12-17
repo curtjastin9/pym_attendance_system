@@ -983,7 +983,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 </nav>
 <div class="overlay" id="overlay"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 <script src="coy.js?v=6"></script>
 <script src="export.js?v=5"></script>
 <script src="records.js?v=7"></script>
@@ -996,7 +996,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="servers.js"></script>
 <script src="adminevents.js?v=2"></script>
 <script src="events_group.js?v=2"></script>
-<script src="attendees.js?v=2"></script>
+<script src="attendees.js?v=3"></script>
 <script src="slotskip.js?v=1"></script>
 <script src="attclear.js?v=1"></script>
 <script src="viewer.js?v=1"></script>

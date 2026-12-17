@@ -57,7 +57,7 @@
           const noAtt = off.has(eid);
           r.data.forEach(x => {
             x.is_leader = lead.has(Number(x.member_id)) ? 1 : 0;
-            x.is_vol = (noAtt && !x.is_leader && Number(x.is_server) !== 1 && x.status) ? 1 : 0;
+            x.is_vol = (noAtt && !x.is_leader && Number(x.is_server) !== 1 && (x.status === 'present' || x.status === 'excused')) ? 1 : 0;
           });
           if (noAtt) r.data = r.data.filter(x => x.is_leader || Number(x.is_server) === 1 || x.is_vol);
         }
