@@ -1,4 +1,4 @@
-/* PYM — Backup pages (Secretariat only): Manual Backup, Auto Backup (Google Drive), Load Backup. Needs app.js. */
+/* PYM — Backup pages (Secretariat only): Manual Backup, Auto Backup (ZIP), Load Backup. Needs app.js. */
 (function () {
   const $ = id => document.getElementById(id);
   const API = 'api_backup.php';
@@ -11,7 +11,7 @@
   };
   const TITLES = {
     'backup-manual': ['Manual Backup', 'Download a full backup of the system now'],
-    'backup-auto':   ['Auto Backup', 'Scheduled backups saved to Google Drive'],
+    'backup-auto':   ['Auto Backup', 'Downloads a backup ZIP by itself when one is due'],
     'backup-load':   ['Load Backup', 'Restore the system from a backup ZIP']
   };
 
@@ -58,7 +58,7 @@
     catch (e) { throw new Error('Network error. Please check your connection.'); }
     const ct = res.headers.get('Content-Type') || '';
     if (!res.ok || ct.indexOf('application/zip') === -1) {
-      let msg = 'The backup could not be created (server error ' + res.status + '). If your data is large, use Google Drive backup instead.';
+      let msg = 'The backup could not be created (server error ' + res.status + ').';
       try { const j = await res.json(); if (j && j.message) msg = j.message; } catch (_) {}
       throw new Error(msg);
     }
@@ -71,6 +71,22 @@
     const a = document.createElement('a');
     a.href = url; a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
+  }
+
+  /** If auto backup is on and one is due, download it. Runs when the app is opened. */
+  let autoRunning = false;
+  async function runAutoIfDue() {
+    if (autoRunning) return;
+    autoRunning = true;
+    const r = await post('status');   // fails quietly for users who are not Secretariat
+    if (r.success && r.data.due) {
+      try {
+        const z = await fetchBackup();
+        saveBlob(z.blob, z.name);
+        say('bkAutoMsg', 'Backup downloaded: ' + z.name + ' (' + fmtSize(z.blob.size) + ')', true);
+      } catch (e) { say('bkAutoMsg', e.message, false); alert('Auto backup failed: ' + e.message); }
+    }
+    autoRunning = false;
   }
 
   /* ============================ Manual ============================ */
@@ -95,85 +111,54 @@
   }
 
   /* ============================ Auto ============================ */
-  let autoLoaded = false;
   function buildAuto() {
     $('page-backup-auto').innerHTML = `
     <div class="card">
-      <div class="bk-hero green"><i class="fas fa-cloud-arrow-up"></i><div><b>Auto Backup to Google Drive</b><span>Runs by itself on a schedule and keeps the newest copies in a "PYM Backups" folder</span></div></div>
+      <div class="bk-hero green"><i class="fas fa-file-zipper"></i><div><b>Auto Backup (.zip)</b><span>When a backup is due, the ZIP downloads by itself to this device as you open the system</span></div></div>
       <div class="bk-grid" id="bkStat"><p class="empty-msg">Loading...</p></div>
-      <div id="bkSetup"></div>
     </div>
     <div class="card" style="margin-top:14px">
       <div class="card-header"><div><h3><i class="fas fa-sliders" style="color:var(--gold-mid);margin-right:8px"></i>Schedule</h3>
-        <p class="card-sub">Times are Philippine time. The scheduler runs once a day at 2:00 AM.</p></div></div>
+        <p class="card-sub">A Secretariat account must open the system for the download to happen. Files go to your Downloads folder.</p></div></div>
       <label class="bk-check"><input type="checkbox" id="bkEnabled"/> <span>Turn on automatic backups</span></label>
       <div class="rec-filters">
-        <div class="form-field"><label>How often</label><select id="bkFreq"><option value="daily">Every day</option><option value="weekly">Every week (Sunday)</option></select></div>
-        <div class="form-field"><label>Copies to keep in Drive</label><input type="number" id="bkKeep" min="1" max="60" value="14"/></div>
+        <div class="form-field"><label>How often</label><select id="bkFreq"><option value="daily">Once a day</option><option value="weekly">Once a week</option></select></div>
       </div>
       <div class="bk-row">
         <button type="button" class="auth-btn small" id="bkSave"><i class="fas fa-floppy-disk"></i> Save settings</button>
-        <button type="button" class="auth-btn small" id="bkTest" style="background:#475569"><i class="fas fa-plug"></i> Test connection</button>
-        <button type="button" class="auth-btn small" id="bkNow" style="background:#059669"><i class="fas fa-cloud-arrow-up"></i> Save to Google Drive now</button>
+        <button type="button" class="auth-btn small" id="bkNow" style="background:#059669"><i class="fas fa-download"></i> Download ZIP now</button>
       </div>
       <div id="bkAutoMsg" class="bk-msg"></div>
-    </div>
-    <div class="card" style="margin-top:14px">
-      <div class="card-header"><div><h3><i class="fas fa-folder-open" style="color:var(--gold-mid);margin-right:8px"></i>Backups in Google Drive</h3>
-        <p class="card-sub">Newest first. Open Google Drive to download one, then use Load Backup to restore it.</p></div>
-        <button type="button" class="auth-btn small" id="bkList" style="background:#475569"><i class="fas fa-rotate"></i> Refresh</button></div>
-      <div id="bkFiles"><p class="empty-msg">Press Refresh to see the files.</p></div>
     </div>`;
     $('bkSave').addEventListener('click', saveSettings);
-    $('bkTest').addEventListener('click', async () => {
-      const b = $('bkTest'); busy(b, true, 'Testing...'); const r = await post('drive_test'); busy(b, false); say('bkAutoMsg', r.message, r.success);
-    });
     $('bkNow').addEventListener('click', async () => {
-      const b = $('bkNow'); busy(b, true, 'Backing up...'); const r = await post('drive_now'); busy(b, false);
-      say('bkAutoMsg', r.message, r.success); loadAuto(); if (r.success) listFiles();
+      const b = $('bkNow'); busy(b, true, 'Creating backup...');
+      try {
+        const z = await fetchBackup();
+        saveBlob(z.blob, z.name);
+        say('bkAutoMsg', 'Backup downloaded: ' + z.name + ' (' + fmtSize(z.blob.size) + ')', true);
+      } catch (e) { say('bkAutoMsg', e.message, false); }
+      busy(b, false); loadAuto();
     });
-    $('bkList').addEventListener('click', listFiles);
   }
 
   async function loadAuto() {
     const r = await post('status');
     const stat = $('bkStat');
-    if (!r.success) { stat.innerHTML = '<p class="empty-msg">' + esc(r.message) + '</p>'; return null; }
-    const d = r.data, s = d.settings;
-    $('bkEnabled').checked = s.auto_enabled === '1';
+    if (!r.success) { stat.innerHTML = '<p class="empty-msg">' + esc(r.message) + '</p>'; return; }
+    const s = r.data.settings, on = s.auto_enabled === '1';
+    $('bkEnabled').checked = on;
     $('bkFreq').value = s.frequency === 'weekly' ? 'weekly' : 'daily';
-    $('bkKeep').value = s.keep || 14;
-    const pill = (ok, yes, no) => `<span class="bk-pill ${ok ? 'on' : 'off'}">${ok ? yes : no}</span>`;
-    const last = s.last_status === 'ok' ? '<span class="bk-pill on">Success</span>' : s.last_status === 'failed' ? '<span class="bk-pill off">Failed</span>' : '<span class="bk-pill mid">Never run</span>';
     stat.innerHTML = `
-      <div class="bk-note"><b>Google Drive</b><br>${pill(d.drive_configured, 'Connected keys found', 'Not set up')}</div>
-      <div class="bk-note"><b>Scheduler key</b><br>${pill(d.cron_secret_set, 'CRON_SECRET set', 'CRON_SECRET missing')}</div>
-      <div class="bk-note"><b>Auto backup</b><br>${pill(s.auto_enabled === '1', 'ON (' + (s.frequency === 'weekly' ? 'weekly' : 'daily') + ')', 'OFF')}</div>
-      <div class="bk-note"><b>Last run</b><br>${last}<br><small>${esc(fmtWhen(s.last_run_at))}</small></div>
-      <div class="bk-note" style="grid-column:1/-1"><b>Last result:</b> ${esc(s.last_message || '—')}</div>`;
-    const missing = [];
-    if (!d.drive_configured) missing.push('GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN');
-    if (!d.cron_secret_set) missing.push('CRON_SECRET');
-    $('bkSetup').innerHTML = missing.length
-      ? `<div class="bk-note warn"><b>Setup needed.</b> Add these in Vercel &rarr; Project &rarr; Settings &rarr; Environment Variables, then redeploy:
-         <ol class="bk-steps">${missing.map(m => '<li><code>' + esc(m) + '</code></li>').join('')}</ol></div>`
-      : '';
-    return d;
+      <div class="bk-note"><b>Auto backup</b><br><span class="bk-pill ${on ? 'on' : 'off'}">${on ? 'ON (' + (s.frequency === 'weekly' ? 'weekly' : 'daily') + ')' : 'OFF'}</span></div>
+      <div class="bk-note"><b>Last backup</b><br>${esc(fmtWhen(s.last_ok_at))}<br><small>${esc(s.last_file || '')}</small></div>`;
   }
 
   async function saveSettings() {
     const b = $('bkSave'); busy(b, true, 'Saving...');
-    const r = await post('save_settings', { auto_enabled: $('bkEnabled').checked, frequency: $('bkFreq').value, keep: parseInt($('bkKeep').value, 10) || 14 });
-    busy(b, false); say('bkAutoMsg', r.message, r.success); loadAuto();
-  }
-
-  async function listFiles() {
-    const box = $('bkFiles'); box.innerHTML = '<p class="empty-msg"><i class="fas fa-spinner fa-spin"></i> Loading...</p>';
-    const r = await post('drive_list');
-    if (!r.success) { box.innerHTML = '<p class="bk-msg err">' + esc(r.message) + '</p>'; return; }
-    if (!r.data.length) { box.innerHTML = '<p class="empty-msg">No backups in Drive yet.</p>'; return; }
-    box.innerHTML = '<div class="table-wrap"><table class="data-table"><thead><tr><th>File</th><th>Saved</th><th>Size</th></tr></thead><tbody>' +
-      r.data.map(f => `<tr><td><strong>${esc(f.name)}</strong></td><td>${esc(fmtWhen((f.createdTime || '').replace('T', ' ').slice(0, 19) + 'Z'))}</td><td>${f.size ? fmtSize(Number(f.size)) : '—'}</td></tr>`).join('') + '</tbody></table></div>';
+    const r = await post('save_settings', { auto_enabled: $('bkEnabled').checked, frequency: $('bkFreq').value });
+    busy(b, false); say('bkAutoMsg', r.message, r.success);
+    if (r.success) { await runAutoIfDue(); loadAuto(); }
   }
 
   /* ============================ Load ============================ */
@@ -254,7 +239,8 @@
     document.querySelectorAll('.nav-item[data-page^="backup-"]').forEach(nav => nav.addEventListener('click', () => {
       const t = TITLES[nav.dataset.page];
       if (t) { document.querySelector('.page-title').textContent = t[0]; document.querySelector('.page-subtitle').textContent = t[1]; }
-      if (nav.dataset.page === 'backup-auto') loadAuto().then(d => { if (d && d.drive_configured && !autoLoaded) { autoLoaded = true; listFiles(); } });
+      if (nav.dataset.page === 'backup-auto') loadAuto();
     }));
+    runAutoIfDue();
   });
 })();

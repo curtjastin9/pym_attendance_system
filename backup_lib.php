@@ -1,10 +1,9 @@
 <?php
 /**
  * Backup helpers (include-only): pure-PHP ZIP writer/reader, database dump + restore,
- * settings storage and Google Drive upload.
+ * and settings storage.
  *
- * No PHP zip extension is needed (Vercel's PHP runtime may not have it) - only zlib + curl/openssl.
- * Google Drive env vars: GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN
+ * No PHP zip extension is needed (Vercel's PHP runtime may not have it) - only zlib.
  */
 
 const PYMB_APP  = 'pym-attendance-backup';
@@ -20,9 +19,7 @@ function pymb_settings_table($pdo) {
 function pymb_all($pdo) {
     pymb_settings_table($pdo);
     $d = [
-        'auto_enabled' => '0', 'frequency' => 'daily', 'keep' => '14',
-        'last_run_at' => '', 'last_ok_at' => '', 'last_status' => '', 'last_message' => '', 'last_file' => '',
-        'drive_folder_id' => '',
+        'auto_enabled' => '0', 'frequency' => 'daily', 'last_ok_at' => '', 'last_file' => '',
     ];
     foreach ($pdo->query("SELECT k, v FROM backup_settings")->fetchAll() as $r) $d[$r['k']] = (string)$r['v'];
     return $d;
@@ -238,137 +235,4 @@ function pymb_restore($pdo, $bin) {
     }
     try { $pdo->exec("SET FOREIGN_KEY_CHECKS = 1"); } catch (Throwable $e) {}
     return ['created_at' => $m['created_at'] ?? null, 'tables' => $restored, 'total_rows' => array_sum($restored)];
-}
-
-/* ============================== Google Drive ============================== */
-
-function pymb_drive_cfg() {
-    $id = pym_env('GDRIVE_CLIENT_ID'); $sec = pym_env('GDRIVE_CLIENT_SECRET'); $rt = pym_env('GDRIVE_REFRESH_TOKEN');
-    return ($id && $sec && $rt) ? ['id' => trim($id), 'secret' => trim($sec), 'refresh' => trim($rt)] : null;
-}
-
-function pymb_http($method, $url, $headers = [], $body = null, $timeout = 45) {
-    $ca = __DIR__ . '/cacert.pem';
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 10]);
-        if (is_readable($ca)) curl_setopt($ch, CURLOPT_CAINFO, $ca);
-        if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-        $res = curl_exec($ch); $err = curl_error($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($res === false) throw new RuntimeException('Could not reach Google: ' . $err);
-        return [$code, (string)$res];
-    }
-    $ssl = is_readable($ca) ? ['cafile' => $ca] : [];
-    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $body ?? '',
-        'timeout' => $timeout, 'ignore_errors' => true], 'ssl' => $ssl]);
-    $res = @file_get_contents($url, false, $ctx);
-    if ($res === false) throw new RuntimeException('Could not reach Google.');
-    preg_match('#HTTP/\S+\s+(\d+)#', $http_response_header[0] ?? '', $m);
-    return [(int)($m[1] ?? 0), $res];
-}
-
-function pymb_token() {
-    $c = pymb_drive_cfg();
-    if (!$c) throw new RuntimeException('Google Drive is not set up yet: add GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET and GDRIVE_REFRESH_TOKEN in Vercel, then redeploy.');
-    [$code, $res] = pymb_http('POST', 'https://oauth2.googleapis.com/token', ['Content-Type: application/x-www-form-urlencoded'],
-        http_build_query(['client_id' => $c['id'], 'client_secret' => $c['secret'], 'refresh_token' => $c['refresh'], 'grant_type' => 'refresh_token']));
-    $j = json_decode($res, true);
-    if ($code !== 200 || empty($j['access_token'])) {
-        $why = $j['error_description'] ?? $j['error'] ?? "HTTP $code";
-        if (($j['error'] ?? '') === 'invalid_grant') $why .= ' (the refresh token expired or was revoked: make a new one, and make sure the Google app is set to "In production")';
-        throw new RuntimeException('Google refused the login: ' . $why);
-    }
-    return $j['access_token'];
-}
-
-function pymb_gapi($tok, $method, $url, $json = null) {
-    $h = ['Authorization: Bearer ' . $tok];
-    $body = null;
-    if ($json !== null) { $h[] = 'Content-Type: application/json'; $body = json_encode($json); }
-    [$code, $res] = pymb_http($method, $url, $h, $body);
-    $j = json_decode($res, true);
-    return [$code, is_array($j) ? $j : []];
-}
-function pymb_gerr($code, $j, $what) {
-    $m = $j['error']['message'] ?? ('HTTP ' . $code);
-    return new RuntimeException("Google Drive: could not $what ($m)");
-}
-
-function pymb_folder($pdo, $tok) {
-    $id = pymb_get_one($pdo, 'drive_folder_id');
-    if ($id) {
-        [$c, $j] = pymb_gapi($tok, 'GET', 'https://www.googleapis.com/drive/v3/files/' . rawurlencode($id) . '?fields=id,trashed');
-        if ($c === 200 && empty($j['trashed'])) return $id;
-    }
-    [$c, $j] = pymb_gapi($tok, 'POST', 'https://www.googleapis.com/drive/v3/files?fields=id',
-        ['name' => 'PYM Backups', 'mimeType' => 'application/vnd.google-apps.folder']);
-    if ($c !== 200 || empty($j['id'])) throw pymb_gerr($c, $j, 'create the backup folder');
-    pymb_set($pdo, 'drive_folder_id', $j['id']);
-    return $j['id'];
-}
-function pymb_get_one($pdo, $k) {
-    pymb_settings_table($pdo);
-    $s = $pdo->prepare("SELECT v FROM backup_settings WHERE k = ?"); $s->execute([$k]);
-    $v = $s->fetchColumn();
-    return $v === false ? '' : (string)$v;
-}
-
-function pymb_upload($tok, $folderId, $name, $bin) {
-    $b = 'pymb' . bin2hex(random_bytes(8));
-    $body = "--$b\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
-          . json_encode(['name' => $name, 'parents' => [$folderId]])
-          . "\r\n--$b\r\nContent-Type: application/zip\r\n\r\n" . $bin . "\r\n--$b--";
-    [$code, $res] = pymb_http('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size',
-        ['Authorization: Bearer ' . $tok, 'Content-Type: multipart/related; boundary=' . $b], $body, 90);
-    $j = json_decode($res, true) ?: [];
-    if ($code !== 200 || empty($j['id'])) throw pymb_gerr($code, $j, 'upload the backup');
-    return $j;
-}
-
-function pymb_drive_list($tok, $folderId, $limit = 100) {
-    $q = "'" . $folderId . "' in parents and trashed = false and name contains 'pym-backup-'";
-    [$c, $j] = pymb_gapi($tok, 'GET', 'https://www.googleapis.com/drive/v3/files?q=' . rawurlencode($q)
-        . '&orderBy=createdTime%20desc&pageSize=' . (int)$limit . '&fields=files(id,name,size,createdTime)');
-    if ($c !== 200) throw pymb_gerr($c, $j, 'list backups');
-    return $j['files'] ?? [];
-}
-
-/** Deletes the oldest backups so only $keep remain. Returns how many were deleted. */
-function pymb_prune($tok, $folderId, $keep) {
-    $keep = max(1, $keep);
-    $files = pymb_drive_list($tok, $folderId, 200);
-    $n = 0;
-    foreach (array_slice($files, $keep) as $f) {
-        [$c] = pymb_gapi($tok, 'DELETE', 'https://www.googleapis.com/drive/v3/files/' . rawurlencode($f['id']));
-        if ($c === 204 || $c === 200) $n++;
-    }
-    return $n;
-}
-
-/** Builds a backup and uploads it to Drive; records the result in the settings table. */
-function pymb_run_drive($pdo, $by) {
-    $s = pymb_all($pdo);
-    $now = date('Y-m-d H:i:s');
-    try {
-        $bin = pymb_build($pdo, $by);
-        $tok = pymb_token();
-        $folder = pymb_folder($pdo, $tok);
-        $name = 'pym-backup-' . date('Y-m-d_His') . '.zip';
-        $up = pymb_upload($tok, $folder, $name, $bin);
-        $pruned = 0;
-        try { $pruned = pymb_prune($tok, $folder, (int)$s['keep']); } catch (Throwable $e) { error_log('PYM prune: ' . $e->getMessage()); }
-        $kb = round(strlen($bin) / 1024);
-        $msg = "Saved $name ($kb KB)" . ($pruned ? ", removed $pruned old backup(s)" : '');
-        pymb_set($pdo, 'last_run_at', $now); pymb_set($pdo, 'last_ok_at', $now);
-        pymb_set($pdo, 'last_status', 'ok'); pymb_set($pdo, 'last_message', $msg); pymb_set($pdo, 'last_file', $name);
-        return ['file' => $name, 'size' => strlen($bin), 'pruned' => $pruned, 'message' => $msg];
-    } catch (Throwable $e) {
-        try {
-            pymb_set($pdo, 'last_run_at', $now); pymb_set($pdo, 'last_status', 'failed');
-            pymb_set($pdo, 'last_message', substr($e->getMessage(), 0, 400));
-        } catch (Throwable $e2) {}
-        throw $e;
-    }
 }

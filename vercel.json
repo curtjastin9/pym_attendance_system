@@ -1,8 +1,5 @@
 {
   "regions": ["sin1"],
-  "crons": [
-    { "path": "/api_backup.php?action=cron", "schedule": "0 18 * * *" }
-  ],
   "builds": [
     { "src": "home.php", "use": "vercel-php@0.7.3", "config": { "includeFiles": ["*.php"] } },
     { "src": "index.php", "use": "vercel-php@0.7.3", "config": { "includeFiles": ["*.php"] } },
