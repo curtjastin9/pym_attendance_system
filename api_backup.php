@@ -1,7 +1,7 @@
 <?php
 /**
  * Backup API.
- *   status, save_settings, download, inspect, restore  -> Secretariat only
+ *   status, save_settings, download, confirm, inspect, restore  -> Secretariat only
  */
 require_once __DIR__ . '/session.php';
 header('Content-Type: application/json');
@@ -42,7 +42,9 @@ switch ($action) {
         $due = $s['auto_enabled'] === '1' && (!$last || ($s['frequency'] === 'weekly'
             ? time() - $last >= 7 * 86400
             : date('Y-m-d', $last) !== date('Y-m-d')));
-        respond(true, '', ['settings' => $s, 'due' => $due]);
+        $history = json_decode($s['history'] ?? '', true) ?: [];
+        unset($s['history']);
+        respond(true, '', ['settings' => $s, 'due' => $due, 'history' => $history, 'today' => date('Y-m-d')]);
     }
 
     case 'save_settings': {
@@ -61,8 +63,6 @@ switch ($action) {
         if (strlen($bin) > PYMB_MAX_DOWNLOAD) {
             respond(false, 'This backup is ' . mb(strlen($bin)) . ', which is too big to download directly from the server (limit about 4.4 MB).');
         }
-        pymb_set($pdo, 'last_ok_at', date('Y-m-d H:i:s'));
-        pymb_set($pdo, 'last_file', $name);
         audit($pdo, 'backup_download', 'Manual backup', mb(strlen($bin)));
         header('Content-Type: application/zip');
         header('Content-Disposition: attachment; filename="' . $name . '"');
@@ -70,6 +70,20 @@ switch ($action) {
         header('Cache-Control: no-store');
         echo $bin;
         exit;
+    }
+
+    /* Called by the browser only after the whole ZIP has arrived, so failed downloads are never counted */
+    case 'confirm': {
+        $in = json_decode(file_get_contents('php://input'), true);
+        $name = (string)($in['name'] ?? '');
+        if (!preg_match('/^pym-(backup|BEFORE-RESTORE)-[0-9_-]+\.zip$/', $name)) respond(false, 'Invalid file name.');
+        $now = date('Y-m-d H:i:s');
+        $history = json_decode(pymb_all($pdo)['history'] ?? '', true) ?: [];
+        array_unshift($history, ['at' => $now, 'file' => $name, 'size' => max(0, (int)($in['size'] ?? 0)), 'by' => who()]);
+        pymb_set($pdo, 'history', json_encode(array_slice($history, 0, 100)));
+        pymb_set($pdo, 'last_ok_at', $now);
+        pymb_set($pdo, 'last_file', $name);
+        respond(true, 'Backup recorded.');
     }
 
     case 'inspect': {

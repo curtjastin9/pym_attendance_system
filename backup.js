@@ -81,12 +81,19 @@
     const r = await post('status');   // fails quietly for users who are not Secretariat
     if (r.success && r.data.due) {
       try {
-        const z = await fetchBackup();
-        saveBlob(z.blob, z.name);
+        const z = await downloadBackup();
         say('bkAutoMsg', 'Backup downloaded: ' + z.name + ' (' + fmtSize(z.blob.size) + ')', true);
       } catch (e) { say('bkAutoMsg', e.message, false); alert('Auto backup failed: ' + e.message); }
     }
     autoRunning = false;
+  }
+
+  /** Downloads a backup, saves it, then records it in the daily history. */
+  async function downloadBackup() {
+    const z = await fetchBackup();
+    saveBlob(z.blob, z.name);
+    await post('confirm', { name: z.name, size: z.blob.size });
+    return z;
   }
 
   /* ============================ Manual ============================ */
@@ -102,8 +109,7 @@
     $('bkDownload').addEventListener('click', async () => {
       const b = $('bkDownload'); busy(b, true, 'Creating backup...'); $('bkManualMsg').textContent = '';
       try {
-        const r = await fetchBackup();
-        saveBlob(r.blob, r.name);
+        const r = await downloadBackup();
         say('bkManualMsg', 'Backup downloaded: ' + r.name + ' (' + fmtSize(r.blob.size) + ')', true);
       } catch (e) { say('bkManualMsg', e.message, false); }
       busy(b, false);
@@ -129,13 +135,21 @@
         <button type="button" class="auth-btn small" id="bkNow" style="background:#059669"><i class="fas fa-download"></i> Download ZIP now</button>
       </div>
       <div id="bkAutoMsg" class="bk-msg"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-header"><div><h3><i class="fas fa-calendar-check" style="color:var(--gold-mid);margin-right:8px"></i>Check Backups</h3>
+        <p class="card-sub">The last 14 days. Files are saved in your browser's Downloads folder. Press Ctrl+J to find them.</p></div>
+        <button type="button" class="auth-btn small" id="bkCheck" style="background:#475569"><i class="fas fa-rotate"></i> Check now</button></div>
+      <div id="bkDays"><p class="empty-msg">Loading...</p></div>
     </div>`;
+    $('bkCheck').addEventListener('click', async () => {
+      const b = $('bkCheck'); busy(b, true, 'Checking...'); await loadAuto(); busy(b, false);
+    });
     $('bkSave').addEventListener('click', saveSettings);
     $('bkNow').addEventListener('click', async () => {
       const b = $('bkNow'); busy(b, true, 'Creating backup...');
       try {
-        const z = await fetchBackup();
-        saveBlob(z.blob, z.name);
+        const z = await downloadBackup();
         say('bkAutoMsg', 'Backup downloaded: ' + z.name + ' (' + fmtSize(z.blob.size) + ')', true);
       } catch (e) { say('bkAutoMsg', e.message, false); }
       busy(b, false); loadAuto();
@@ -151,7 +165,26 @@
     $('bkFreq').value = s.frequency === 'weekly' ? 'weekly' : 'daily';
     stat.innerHTML = `
       <div class="bk-note"><b>Auto backup</b><br><span class="bk-pill ${on ? 'on' : 'off'}">${on ? 'ON (' + (s.frequency === 'weekly' ? 'weekly' : 'daily') + ')' : 'OFF'}</span></div>
-      <div class="bk-note"><b>Last backup</b><br>${esc(fmtWhen(s.last_ok_at))}<br><small>${esc(s.last_file || '')}</small></div>`;
+      <div class="bk-note"><b>Last backup</b><br>${esc(fmtWhen(s.last_ok_at))}<br><small>${s.last_file ? 'Downloads\\' + esc(s.last_file) : ''}</small></div>`;
+    showDays(r.data.history || [], r.data.today);
+  }
+
+  /** One row per day, newest first. */
+  function showDays(history, today) {
+    const [y, mo, da] = today.split('-').map(Number);
+    let rows = '';
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(Date.UTC(y, mo - 1, da - i));
+      const key = d.toISOString().slice(0, 10);
+      const list = history.filter(h => h.at.slice(0, 10) === key);   // newest first
+      const day = d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+      const h = list[0];
+      rows += `<tr><td><strong>${esc(day)}</strong></td>
+        <td><span class="bk-pill ${h ? 'on' : 'off'}">${h ? 'Backed up' : 'No backup'}</span>${list.length > 1 ? ' <small>x' + list.length + '</small>' : ''}</td>
+        <td>${h ? esc(fmtWhen(h.at)) + '<br><small>by ' + esc(h.by) + '</small>' : '—'}</td>
+        <td>${h ? '<code>Downloads\\' + esc(h.file) + '</code><br><small>' + fmtSize(Number(h.size)) + '</small>' : '—'}</td></tr>`;
+    }
+    $('bkDays').innerHTML = '<div class="table-wrap"><table class="data-table"><thead><tr><th>Day</th><th>Status</th><th>Time</th><th>Saved to</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
   async function saveSettings() {
