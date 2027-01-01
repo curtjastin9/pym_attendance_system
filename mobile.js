@@ -69,7 +69,7 @@
     window.fetch = function (url, init) {
       if (typeof url !== 'string' || !init || String(init.method || '').toUpperCase() !== 'POST' || typeof init.body !== 'string') return nativeFetch(url, init);
       const m = url.match(API_RE);
-      if (!m) return nativeFetch(url, init);
+      if (!m || m[2].toLowerCase() === 'download') return nativeFetch(url, init);   // file downloads are binary: never touch them
 
       const action = m[2].toLowerCase();
       const isRead = READ_RE.test(action);

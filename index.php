@@ -1004,7 +1004,7 @@ Pedro Reyes&#9;inactive&#9;Non Scholar"></textarea>
 <script src="analytics.js?v=7"></script>
 <script src="reports.js?v=3"></script>
 <script src="excused.js?v=2"></script>
-<script src="mobile.js"></script>
+<script src="mobile.js?v=2"></script>
 <script src="activity.js"></script>
 <script src="extras.js?v=3"></script>
 <script src="servers.js"></script>
