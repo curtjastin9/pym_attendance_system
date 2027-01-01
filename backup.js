@@ -74,17 +74,23 @@
   }
 
   /** If auto backup is on and one is due, download it. Runs when the app is opened. */
-  let autoRunning = false;
+  let autoRunning = false, testTimer = null;
   async function runAutoIfDue() {
     if (autoRunning) return;
     autoRunning = true;
+    clearTimeout(testTimer);
+    let failed = false;
     const r = await post('status');   // fails quietly for users who are not Secretariat
     if (r.success && r.data.due) {
       try {
         const z = await downloadBackup();
         say('bkAutoMsg', 'Backup downloaded: ' + z.name + ' (' + fmtSize(z.blob.size) + ')', true);
-      } catch (e) { say('bkAutoMsg', e.message, false); alert('Auto backup failed: ' + e.message); }
+        if ($('page-backup-auto').offsetParent) loadAuto();
+      } catch (e) { failed = true; say('bkAutoMsg', e.message, false); alert('Auto backup failed: ' + e.message); }
     }
+    // Testing mode: keep checking while the app stays open
+    const s = r.success && r.data.settings;
+    if (!failed && s && s.auto_enabled === '1' && s.frequency === 'test') testTimer = setTimeout(runAutoIfDue, 15000);
     autoRunning = false;
   }
 
@@ -128,7 +134,7 @@
         <p class="card-sub">A Secretariat account must open the system for the download to happen. Files go to your Downloads folder.</p></div></div>
       <label class="bk-check"><input type="checkbox" id="bkEnabled"/> <span>Turn on automatic backups</span></label>
       <div class="rec-filters">
-        <div class="form-field"><label>How often</label><select id="bkFreq"><option value="daily">Once a day</option><option value="weekly">Once a week</option></select></div>
+        <div class="form-field"><label>How often</label><select id="bkFreq"><option value="daily">Once a day</option><option value="weekly">Once a week</option><option value="test">Every 2 minutes (testing)</option></select></div>
       </div>
       <div class="bk-row">
         <button type="button" class="auth-btn small" id="bkSave"><i class="fas fa-floppy-disk"></i> Save settings</button>
@@ -162,9 +168,9 @@
     if (!r.success) { stat.innerHTML = '<p class="empty-msg">' + esc(r.message) + '</p>'; return; }
     const s = r.data.settings, on = s.auto_enabled === '1';
     $('bkEnabled').checked = on;
-    $('bkFreq').value = s.frequency === 'weekly' ? 'weekly' : 'daily';
+    $('bkFreq').value = ['weekly', 'test'].includes(s.frequency) ? s.frequency : 'daily';
     stat.innerHTML = `
-      <div class="bk-note"><b>Auto backup</b><br><span class="bk-pill ${on ? 'on' : 'off'}">${on ? 'ON (' + (s.frequency === 'weekly' ? 'weekly' : 'daily') + ')' : 'OFF'}</span></div>
+      <div class="bk-note"><b>Auto backup</b><br><span class="bk-pill ${on ? 'on' : 'off'}">${on ? 'ON (' + (s.frequency === 'test' ? 'every 2 minutes' : s.frequency === 'weekly' ? 'weekly' : 'daily') + ')' : 'OFF'}</span></div>
       <div class="bk-note"><b>Last backup</b><br>${esc(fmtWhen(s.last_ok_at))}<br><small>${s.last_file ? 'Downloads\\' + esc(s.last_file) : ''}</small></div>`;
     showDays(r.data.history || [], r.data.today);
   }

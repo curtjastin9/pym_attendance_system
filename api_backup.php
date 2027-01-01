@@ -39,9 +39,11 @@ switch ($action) {
     case 'status': {
         $s = pymb_all($pdo);
         $last = $s['last_ok_at'] !== '' ? strtotime($s['last_ok_at']) : 0;
-        $due = $s['auto_enabled'] === '1' && (!$last || ($s['frequency'] === 'weekly'
-            ? time() - $last >= 7 * 86400
-            : date('Y-m-d', $last) !== date('Y-m-d')));
+        $due = $s['auto_enabled'] === '1' && (!$last || match ($s['frequency']) {
+            'test'   => time() - $last >= 120,
+            'weekly' => time() - $last >= 7 * 86400,
+            default  => date('Y-m-d', $last) !== date('Y-m-d'),
+        });
         $history = json_decode($s['history'] ?? '', true) ?: [];
         unset($s['history']);
         respond(true, '', ['settings' => $s, 'due' => $due, 'history' => $history, 'today' => date('Y-m-d')]);
@@ -50,7 +52,7 @@ switch ($action) {
     case 'save_settings': {
         $in = json_decode(file_get_contents('php://input'), true);
         if (!is_array($in)) $in = [];
-        $freq = ($in['frequency'] ?? 'daily') === 'weekly' ? 'weekly' : 'daily';
+        $freq = in_array($in['frequency'] ?? '', ['weekly', 'test'], true) ? $in['frequency'] : 'daily';
         pymb_set($pdo, 'auto_enabled', !empty($in['auto_enabled']) ? '1' : '0');
         pymb_set($pdo, 'frequency', $freq);
         audit($pdo, 'backup_settings', 'Auto backup', (!empty($in['auto_enabled']) ? 'ON' : 'OFF') . ", $freq");
@@ -80,6 +82,13 @@ switch ($action) {
         $now = date('Y-m-d H:i:s');
         $history = json_decode(pymb_all($pdo)['history'] ?? '', true) ?: [];
         array_unshift($history, ['at' => $now, 'file' => $name, 'size' => max(0, (int)($in['size'] ?? 0)), 'by' => who()]);
+        // At most 5 per day, so 2-minute testing cannot push older days out of the list
+        $seen = [];
+        $history = array_values(array_filter($history, function ($h) use (&$seen) {
+            $d = substr($h['at'], 0, 10);
+            $seen[$d] = ($seen[$d] ?? 0) + 1;
+            return $seen[$d] <= 5;
+        }));
         pymb_set($pdo, 'history', json_encode(array_slice($history, 0, 100)));
         pymb_set($pdo, 'last_ok_at', $now);
         pymb_set($pdo, 'last_file', $name);
